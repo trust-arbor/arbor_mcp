@@ -40,11 +40,23 @@ jobs:
       with:
         ref: ${{ inputs.maintenance_ref || 'codex/maintenance-1.x' }}
         persist-credentials: false
+    # setup-beam resolves a range in loose mode, which also matches the
+    # maintenance-branch build that appears before a release ("v1.21", an
+    # unreleased 1.21.0-dev). Pick the newest tagged x.y.z release instead.
+    - id: newest
+      name: Resolve the newest released Elixir
+      if: startsWith(matrix.toolchain.elixir, '>')
+      working-directory: ${{ github.workspace }}
+      run: |
+        version="$(curl -fsSL --retry 3 https://builds.hex.pm/builds/elixir/builds.txt |
+          awk '{print $1}' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+        test -n "$version"
+        echo "elixir=${version#v}" >> "$GITHUB_OUTPUT"
     - id: beam
       uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
       with:
         otp-version: ${{ matrix.toolchain.otp }}
-        elixir-version: ${{ matrix.toolchain.elixir }}
+        elixir-version: ${{ steps.newest.outputs.elixir || matrix.toolchain.elixir }}
         version-type: loose
     - name: Record resolved versions and compare the pinned lane
       env:
