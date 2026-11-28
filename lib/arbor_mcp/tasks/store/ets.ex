@@ -309,7 +309,10 @@ defmodule Arbor.MCP.Tasks.Store.ETS do
   defp input_keys(%Task{state: :input_required, input_requests: requests}) when is_map(requests),
     do: request_keys(requests)
 
-  defp input_keys(_task), do: MapSet.new()
+  # Built by request_keys/1 like the clause above. A bare MapSet.new() here
+  # makes Dialyzer on OTP 28 see two different representations of the opaque
+  # MapSet.t() and reject this spec and the MapSet.union/2 call that uses it.
+  defp input_keys(_task), do: request_keys(%{})
 
   # Match Jason's object-key encoding, so atom/string/numeric aliases cannot
   # issue the same wire identifier twice.

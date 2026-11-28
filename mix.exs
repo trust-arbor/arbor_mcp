@@ -32,25 +32,13 @@ defmodule Arbor.MCP.MixProject do
         plt_local_path: "priv/plts",
         plt_core_path: "priv/plts"
       ],
-      # Cowlib advisory state as of 2026-10-23. EEF-CVE-2026-43971 (cow_link)
-      # is fixed in Cowlib 2.20.0 and EEF-CVE-2026-43969 (cow_cookie) in
-      # Cowlib 2.21.0; both advisories record that, so their exceptions are
-      # gone. EEF-CVE-2026-43966 (cow_http_struct_hd:escape_string/2) has NO
-      # upstream fix: the Cowlib maintainer closed the PRs that validated the
-      # encoders as "won't fix" (ninenines/cowlib #152, #166, #169), on the
-      # position that they expect RFC-valid input and Cowboy/Gun reject CR/LF
-      # at their own layer. The advisory metadata is therefore correct and no
-      # Cowlib release will clear it. The exception covers the optional Cowboy
-      # stack in this repository's development/test dependency set, backed by
-      # Plug/Cowboy response-header validation. That assumption, the Cowlib
-      # and Plug.Crypto lock floors, and the cow_cookie/cow_link non-use are
-      # locked by dependency_advisory_mitigation_test.exs. Core consumers omit
-      # Cowboy and Cowlib; standalone hosts explicitly select Cowboy or Bandit.
-      # Keep exceptions exact so `mix hex.audit` fails on every new advisory.
+      # No advisory exceptions. Cowlib 2.22.0 cleared EEF-CVE-2026-43966
+      # (cow_http_struct_hd:escape_string/2), the last one, which had no fix
+      # through 2.21.0. Plug still rejects the response-header bytes it covered;
+      # dependency_advisory_mitigation_test.exs locks that and the lock floors.
+      # Keep this list exact so `mix hex.audit` fails on every new advisory.
       hex: [
-        ignore_advisories: [
-          "EEF-CVE-2026-43966"
-        ]
+        ignore_advisories: []
       ],
       aliases: aliases()
     ]
@@ -109,6 +97,10 @@ defmodule Arbor.MCP.MixProject do
       external_dep(:excoveralls, "~> 0.18", only: :test),
       external_dep(:git_hooks, "~> 0.7", only: [:dev], runtime: false),
       external_dep(:plug_cowboy, "~> 2.7", optional: true),
+      # Not used directly; declared so consumers who select Cowboy resolve
+      # 2.21.0, which fixes EEF-CVE-2026-115701 (unbounded buffering of
+      # pipelined HTTP/1.1 data). plug_cowboy's `~> 2.7` still allows 2.18-2.20.
+      external_dep(:cowboy, "~> 2.21", optional: true),
       # Host-managed listeners may resolve compatible backend releases. Owned
       # startup separately checks its qualified Bandit/Thousand Island ABI.
       # 1.14.1 also fixes the HTTP/2 tiny-DATA body memory advisory; it
@@ -118,13 +110,16 @@ defmodule Arbor.MCP.MixProject do
       external_dep(:bandit, "~> 1.14 and >= 1.14.1", optional: true),
       external_dep(:thousand_island, "~> 1.6", optional: true),
       # Not used directly; declared so consumers resolve a cowlib that fixes
-      # EEF-CVE-2026-43971 (Link header directive smuggling in cow_link),
-      # which plug_cowboy's own requirements still allow.
-      external_dep(:cowlib, "~> 2.20", optional: true),
+      # EEF-CVE-2026-43971 (Link header directive smuggling in cow_link) and
+      # EEF-CVE-2026-113431 (unbounded decoded HTTP/2 header-list size, fixed
+      # in 2.22.0), which plug_cowboy's own requirements still allow.
+      external_dep(:cowlib, "~> 2.22", optional: true),
       # Match Cowboy's supported Ranch families without constraining host-owned
       # listeners to the separately qualified owned Ranch 1.8.1 constructor ABI.
       external_dep(:ranch, ">= 1.8.1 and < 3.0.0", optional: true),
-      external_dep(:plug, "~> 1.16"),
+      # 1.20.4 fixes EEF-CVE-2026-120287 (Plug.Parsers.MULTIPART did not
+      # charge part and header framing against `:length`).
+      external_dep(:plug, "~> 1.16 and >= 1.20.4"),
       external_dep(:fuse, "~> 2.4", optional: true),
       # MCP protocol support
       external_dep(:ex_json_schema, "~> 0.10"),
@@ -134,7 +129,12 @@ defmodule Arbor.MCP.MixProject do
       # 3.1.2 requires Elixir ~> 1.12 and remains compatible with the OTP
       # 27.0 / Elixir 1.17.3 CI matrix entry.
       external_dep(:decimal, "~> 3.1 and >= 3.1.2"),
-      external_dep(:jsv, "~> 0.26.2"),
+      # 0.28 is the first JSV line that allows idna 8.
+      external_dep(:jsv, "~> 0.28.1"),
+      # Security floor: 8.0.0 fixes EEF-CVE-2026-117678 (punycode labels were
+      # decoded before the 63-octet length check). Not used directly; declared
+      # so consumers cannot resolve 7.x through JSV's `~> 6.0 or ~> 7.0 or ~> 8.0`.
+      external_dep(:idna, "~> 8.0"),
       external_dep(:html_entities, "~> 0.5", only: [:dev, :test]),
       external_dep(:propcheck, "~> 1.4", only: :test),
       external_dep(:benchee, "~> 1.0", only: [:dev, :test]),
