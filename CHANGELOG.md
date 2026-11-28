@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A repo-only continuous qualification harness, `mix soak.run`, for the 48-hour
+  final-candidate soak. It is not published to Hex. See
+  `docs/qualification/SOAK_HARNESS.md`.
 - A runnable Phoenix LiveView MCP Apps host example with native per-browser
   clients, official AppBridge and separate-origin sandboxing. Chromium tests
   qualify its local self-contained HTML profile and client cleanup.
