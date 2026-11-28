@@ -85,10 +85,10 @@ target. It rejects `jsv-cast`/`x-jsv-cast` keys, file/local/jsv reference scheme
 JSV/file/local `$id` bases, and unknown required vocabularies. This deliberately
 also rejects otherwise inert occurrences of those reserved extensions.
 Ordinary annotations such as `x-mcp-header` remain valid.
-[JSV internal resolver](https://github.com/lud/jsv/blob/v0.26.2/lib/jsv/resolver/internal.ex),
-[JSV cast vocabulary](https://github.com/lud/jsv/blob/v0.26.2/lib/jsv/vocabulary/cast.ex)
+[JSV internal resolver](https://github.com/lud/jsv/blob/v0.28.1/lib/jsv/resolver/internal.ex),
+[JSV cast vocabulary](https://github.com/lud/jsv/blob/v0.28.1/lib/jsv/vocabulary/cast.ex)
 
-The modern backend requires JSV 0.26.2 or later within the 0.26 series. String
+The modern backend requires JSV 0.28.1 or later within the 0.28 series. String
 length assertions count Unicode code points, including combining marks as
 separate code points. Regex budget exhaustion rejects validation even inside
 `not` or `anyOf`; it is not treated as a successful non-match. Diagnostics keep
