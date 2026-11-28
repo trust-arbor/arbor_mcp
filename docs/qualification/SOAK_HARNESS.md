@@ -36,26 +36,23 @@ probes. Full qualification requires each applicable operation in the timed loop.
 Every HTTP server passes `sse_mode: :stream` explicitly so the legacy GET SSE
 connection stays open even when the test environment enables `:test_mode`.
 
-Legacy Streamable HTTP progress, cancellation, and `tools/list_changed` on
-Cowboy and Bandit (owned or host-mounted) are currently **known blocked** by
-the independently reproduced server notification delivery defect:
-notifications return `:stream_closed` despite a connected GET SSE stream.
-Those scenario/operation pairs are recorded with attempt counts and the reason
-in `summary.json` under `known_blocked` and in `events.jsonl`; they are not
-counted as successes. Any such entry makes `passed` and
-`qualification_complete` false. After the fix branch merges, run
-`--exercise-known-blocked` to exercise them before
-removing this temporary classification from `Arbor.MCP.Soak.Policy`.
+A scenario/operation pair blocked by a known library defect can be classified
+in `Arbor.MCP.Soak.Policy.known_blocked/3`. Such a pair is recorded with attempt
+counts and the reason in `summary.json` under `known_blocked` and in
+`events.jsonl` instead of being run; it is not counted as a success, and any
+such entry makes `passed` and `qualification_complete` false.
+`--exercise-known-blocked` runs classified pairs anyway. Nothing is classified
+at present: legacy Streamable HTTP progress, cancellation and
+`tools/list_changed` were blocked until the server notification delivery fix
+merged, and a short legacy HTTP run on Cowboy and Bandit (owned and
+host-mounted) on 2026-11-28 completed them with no errors.
 
-The legacy short probe on the unfixed branch used `--exercise-known-blocked`,
-the library's default HTTP stream idle timeout, and server
-`sse_mode: :stream`. All four HTTP variants still failed progress,
-cancellation, and list-change notification delivery in their startup probes.
-An all-transport modern diagnostic at the short-mode turnover interval also
-recorded a stdio reconnect era-probe timeout after its first turnover. The
-harness reports this as a failed restart; the library's 2-second era-probe
-deadline remains unchanged. Resolve or characterize this failure before using
-a 48-hour result as release evidence.
+That same short run, made on a heavily loaded machine, reported an ETS table
+growth just over its threshold and one forced host-listener cleanup. An earlier
+all-transport modern diagnostic recorded a stdio reconnect era-probe timeout
+after its first turnover; the library's 2-second era-probe deadline is
+unchanged. Resolve or characterize these before using a 48-hour result as
+release evidence.
 
 Clients turn over after the configured `--turnover-requests` (default 500) or
 `--turnover-seconds` (default 120), whichever comes first. Legacy HTTP has a

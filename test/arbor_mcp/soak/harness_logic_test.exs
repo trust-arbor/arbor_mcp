@@ -595,11 +595,10 @@ defmodule Arbor.MCP.Soak.HarnessLogicTest do
 
     for endpoint <- [:cowboy_owned, :cowboy_host, :bandit_owned, :bandit_host],
         operation <- [:progress, :cancellation, :notification] do
-      assert Policy.known_blocked(endpoint, :legacy, operation) =~ ":stream_closed"
+      assert Policy.known_blocked(endpoint, :legacy, operation) == nil
       assert Policy.known_blocked(endpoint, :modern, operation) == nil
     end
 
-    assert Policy.known_blocked(:beam, :legacy, :progress) == nil
     assert Runner.parse!(["--exercise-known-blocked"]).exercise_known_blocked
     assert_raise Mix.Error, ~r/--era/, fn -> Runner.parse!(["--era", "future"]) end
     assert_raise Mix.Error, ~r/--transports/, fn -> Runner.parse!(["--transports", "bogus"]) end

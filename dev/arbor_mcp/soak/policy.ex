@@ -10,8 +10,6 @@ defmodule Arbor.MCP.Soak.Policy do
     file_descriptors: 20
   }
 
-  @legacy_http_notification_operations [:progress, :cancellation, :notification]
-  @legacy_http_reason "legacy Streamable HTTP server notifications return :stream_closed despite a connected GET SSE stream"
   @default_mix [
     echo: 40,
     list: 12,
@@ -172,11 +170,8 @@ defmodule Arbor.MCP.Soak.Policy do
     |> maybe_threshold(elapsed_ms < duration_ms, :incomplete_duration, elapsed_ms)
   end
 
-  def known_blocked(endpoint, :legacy, operation)
-      when endpoint in [:cowboy_owned, :cowboy_host, :bandit_owned, :bandit_host] and
-             operation in @legacy_http_notification_operations,
-      do: @legacy_http_reason
-
+  # No scenario/operation pair is blocked at present. A pair classified here
+  # is recorded instead of run, and fails qualification; see SOAK_HARNESS.md.
   def known_blocked(_endpoint, _era, _operation), do: nil
 
   defp median(values) do
