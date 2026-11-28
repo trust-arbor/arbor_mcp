@@ -32,7 +32,9 @@ defmodule Arbor.MCP.Soak.DependencySource do
   end
 
   def changed_artifacts(start_snapshot, end_snapshot) do
-    for name <- (Map.keys(start_snapshot) ++ Map.keys(end_snapshot)) |> Enum.uniq() |> Enum.sort(),
+    names = (Map.keys(start_snapshot) ++ Map.keys(end_snapshot)) |> Enum.uniq() |> Enum.sort()
+
+    for name <- names,
         start_entry = Map.get(start_snapshot, name, %{}),
         end_entry = Map.get(end_snapshot, name, %{}),
         Map.get(start_entry, :artifacts) != Map.get(end_entry, :artifacts),
