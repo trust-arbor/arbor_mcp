@@ -20,6 +20,9 @@ on PRs changing the CI workflows. It resolves the newest stable patch in each
 listed Elixir line and the newest stable release within its paired OTP major.
 A fifth lane tries the newest stable Elixir/OTP pair, including future lines.
 The `> 0` selector excludes prereleases; the action's literal `latest` does not.
+For Elixir that lane first resolves the newest tagged `x.y.z` release from
+builds.hex.pm, because a loose range also matches the maintenance-branch build
+published before a release (`v1.21` is an unreleased 1.21.0-dev).
 See [setup-beam version selection](https://github.com/erlef/setup-beam#input-versioning)
 and [Elixir's compatibility table](https://hexdocs.pm/elixir/compatibility-and-deprecations.html#between-elixir-and-erlang-otp).
 
