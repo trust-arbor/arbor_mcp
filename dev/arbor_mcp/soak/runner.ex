@@ -428,64 +428,67 @@ defmodule Arbor.MCP.Soak.Runner do
           ]
 
       with {:ok, root} <- Server.start_link(opts) do
-        finish_server(root, fn ->
-          register_setup(%{root: root, owned: true, adapter: adapter})
-
-          with {:ok, listener_info} <- Transport.http_listener(root) do
-            partial =
-              register_setup(%{
-                root: root,
-                listener: listener_info.listener,
-                listener_ref: Map.get(listener_info, :ranch_ref),
-                owned: true,
-                adapter: adapter,
-                port: nil
-              })
-
-            case safe_call(fn -> listener_port(adapter, listener_info) end) do
-              port when is_integer(port) and port > 0 ->
-                {:ok,
-                 Map.merge(partial, %{port: port, client_opts: http_client_opts(port, mode)})}
-
-              error ->
-                {:error, {:listener_port_unavailable, error}, partial}
-            end
-          end
-        end)
+        finish_server(root, fn -> owned_listener_setup(root, adapter, mode) end)
       end
     else
       with {:ok, root} <- Runtime.start_link(server_opts(mode) ++ [transport: :mounted_http]) do
-        finish_server(root, fn ->
-          register_setup(%{root: root, owned: false, adapter: adapter})
+        finish_server(root, fn -> host_listener_setup(root, adapter, mode) end)
+      end
+    end
+  end
 
-          with {:ok, port} <- ephemeral_port() do
-            partial =
-              register_setup(%{
-                root: root,
-                listener: nil,
-                listener_ref: nil,
-                owned: false,
-                adapter: adapter,
-                port: port
-              })
+  defp owned_listener_setup(root, adapter, mode) do
+    register_setup(%{root: root, owned: true, adapter: adapter})
 
-            case start_host_listener(adapter, root, mode, port) do
-              {:ok, listener, ref} ->
-                {:ok,
-                 Map.merge(partial, %{
-                   listener: listener,
-                   listener_ref: ref,
-                   client_opts: http_client_opts(port, mode)
-                 })}
+    with {:ok, listener_info} <- Transport.http_listener(root) do
+      partial =
+        register_setup(%{
+          root: root,
+          listener: listener_info.listener,
+          listener_ref: Map.get(listener_info, :ranch_ref),
+          owned: true,
+          adapter: adapter,
+          port: nil
+        })
 
-              {:error, reason, listener, ref} ->
-                {:error, reason, %{partial | listener: listener, listener_ref: ref}}
+      case safe_call(fn -> listener_port(adapter, listener_info) end) do
+        port when is_integer(port) and port > 0 ->
+          {:ok, Map.merge(partial, %{port: port, client_opts: http_client_opts(port, mode)})}
 
-              error ->
-                {:error, error, partial}
-            end
-          end
-        end)
+        error ->
+          {:error, {:listener_port_unavailable, error}, partial}
+      end
+    end
+  end
+
+  defp host_listener_setup(root, adapter, mode) do
+    register_setup(%{root: root, owned: false, adapter: adapter})
+
+    with {:ok, port} <- ephemeral_port() do
+      partial =
+        register_setup(%{
+          root: root,
+          listener: nil,
+          listener_ref: nil,
+          owned: false,
+          adapter: adapter,
+          port: port
+        })
+
+      case start_host_listener(adapter, root, mode, port) do
+        {:ok, listener, ref} ->
+          {:ok,
+           Map.merge(partial, %{
+             listener: listener,
+             listener_ref: ref,
+             client_opts: http_client_opts(port, mode)
+           })}
+
+        {:error, reason, listener, ref} ->
+          {:error, reason, %{partial | listener: listener, listener_ref: ref}}
+
+        error ->
+          {:error, error, partial}
       end
     end
   end
