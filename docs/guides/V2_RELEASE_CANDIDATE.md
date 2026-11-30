@@ -7,7 +7,7 @@ tags remain available:
 | Package | Replacement candidate | First stable target |
 | --- | --- | --- |
 | ArborMCP (`arbor_mcp`) | `2.0.0-rc.8` | `2.0.0` |
-| ArborRPC (`arbor_rpc`) | `1.0.0-rc.4` | `1.0.0` |
+| ArborRPC (`arbor_rpc`) | `1.0.0-rc.5` | `1.0.0` |
 | ArborACP (`arbor_acp`) | `1.0.0-rc.6` | `1.0.0` |
 | ArborACP adapters (`arbor_acp_adapters`) | `1.0.0-rc.6` | `1.0.0` |
 
@@ -132,7 +132,9 @@ issuer-bound enterprise IdP authentication (`:idp_auth`, `:as_auth` and
 support and a supported, non-empty Bearer token with a `token_type`. Published
 Tasks compatibility is corrected. Dependency floors move past the advisories
 published in November 2026, and `mix hex.audit` passes with no exceptions. It
-still requires ArborRPC `~> 1.0.0-rc.4`.
+requires ArborRPC `~> 1.0.0-rc.5`, which no longer stops a stdio child whose
+pipe stays busy with large writes and holds back a fast child instead of
+failing when its output queue fills.
 
 ArborACP and adapters `1.0.0-rc.6` track ACP TypeScript SDK 2.12.0 with no
 change to the v1 wire behaviour, and add the optional `fork_session/3` adapter

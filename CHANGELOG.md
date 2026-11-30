@@ -84,6 +84,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   buffering) and `cowlib` 2.22.0 (EEF-CVE-2026-113431, HTTP/2 header-list size).
   `idna` and `cowboy` are new direct requirements declared only as floors.
 - Require JSV 0.28.1, the first line that allows `idna` 8.
+- Require ArborRPC `~> 1.0.0-rc.5` (was `~> 1.0.0-rc.4`). With rc.4 a stdio
+  server could be stopped with `:backpressure` about a second into sustained
+  large writes, because the subprocess heartbeat was refused while the pipe
+  was busy. rc.5 also applies backpressure to a child that fills the frame
+  queue instead of closing the connection. See the ArborRPC changelog.
 - `mix hex.audit` runs with no advisory exceptions. Cowlib 2.22.0 cleared
   EEF-CVE-2026-43966, the last one.
 
