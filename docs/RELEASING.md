@@ -1,7 +1,7 @@
 # Releasing the Arbor packages
 
-The RC train prepared in this source is ArborMCP `2.0.0-rc.7`, ArborRPC `1.0.0-rc.4`, and
-ArborACP and Adapters `1.0.0-rc.5`. The original four `2.0.0-rc.1` candidates
+The RC train prepared in this source is ArborMCP `2.0.0-rc.8`, ArborRPC `1.0.0-rc.5`, and
+ArborACP and Adapters `1.0.0-rc.6`. The original four `2.0.0-rc.1` candidates
 are retired; their tags and archives remain available. ExMCP `1.7.3` is
 independently maintained. Stable promotion follows the gates below.
 
@@ -9,10 +9,10 @@ independently maintained. Stable promotion follows the gates below.
 
 | Package | Prepared candidate | First stable | Dependencies |
 | --- | --- | --- | --- |
-| ArborMCP | `2.0.0-rc.7` | `2.0.0` | RPC `~> 1.0.0-rc.4` |
-| ArborRPC | `1.0.0-rc.4` | `1.0.0` | None of the other Arbor packages |
-| ArborACP | `1.0.0-rc.5` | `1.0.0` | RPC `~> 1.0.0-rc.4` |
-| ArborACP adapters | `1.0.0-rc.5` | `1.0.0` | ACP `~> 1.0.0-rc.5` and RPC `~> 1.0.0-rc.4` |
+| ArborMCP | `2.0.0-rc.8` | `2.0.0` | RPC `~> 1.0.0-rc.5` |
+| ArborRPC | `1.0.0-rc.5` | `1.0.0` | None of the other Arbor packages |
+| ArborACP | `1.0.0-rc.6` | `1.0.0` | RPC `~> 1.0.0-rc.5` |
+| ArborACP adapters | `1.0.0-rc.6` | `1.0.0` | ACP `~> 1.0.0-rc.6` and RPC `~> 1.0.0-rc.5` |
 
 A package's own version does not determine its dependency requirements. RC
 requirements explicitly include the tested dependency prerelease; stable
@@ -36,10 +36,10 @@ python3 scripts/prepare_release.py \
   --mcp-source /path/to/arbor_mcp \
   --acp-source /path/to/arbor_acp \
   --rpc-source /path/to/arbor_rpc \
-  --mcp-version 2.0.0-rc.7 \
-  --rpc-version 1.0.0-rc.4 \
-  --acp-version 1.0.0-rc.5 \
-  --adapters-version 1.0.0-rc.5 \
+  --mcp-version 2.0.0-rc.8 \
+  --rpc-version 1.0.0-rc.5 \
+  --acp-version 1.0.0-rc.6 \
+  --adapters-version 1.0.0-rc.6 \
   --output /path/to/new-release-preparation
 ```
 
@@ -92,10 +92,10 @@ Run the four-package consumer against one archive per package:
 
 ```sh
 python3 scripts/check_archive_consumer.py /path/to/four-archives \
-  --expected-package-version arbor_mcp=2.0.0-rc.7 \
-  --expected-package-version arbor_rpc=1.0.0-rc.4 \
-  --expected-package-version arbor_acp=1.0.0-rc.5 \
-  --expected-package-version arbor_acp_adapters=1.0.0-rc.5 --report /path/to/qualification.json
+  --expected-package-version arbor_mcp=2.0.0-rc.8 \
+  --expected-package-version arbor_rpc=1.0.0-rc.5 \
+  --expected-package-version arbor_acp=1.0.0-rc.6 \
+  --expected-package-version arbor_acp_adapters=1.0.0-rc.6 --report /path/to/qualification.json
 ```
 
 It verifies Hex checksums, exact shipped source hashes, metadata/literal version
@@ -117,7 +117,7 @@ MCP and RPC commits. To associate those two archives with their exact sources:
 python3 scripts/check_archive_source_selection.py \
   --archives /path/to/mcp-and-rpc-archives \
   --mcp-source /path/to/arbor_mcp --rpc-source /path/to/arbor_rpc \
-  --version 2.0.0-rc.7 --rpc-version 1.0.0-rc.4 --output /path/to/source-selection.json
+  --version 2.0.0-rc.8 --rpc-version 1.0.0-rc.5 --output /path/to/source-selection.json
 ```
 
 RC publication enables downstream migration testing before stable qualification

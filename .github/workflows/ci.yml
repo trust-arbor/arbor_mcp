@@ -56,14 +56,14 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         repository: trust-arbor/arbor_acp
-        ref: 470b41ed37b4ebb01913717e885322f085bc2a58
+        ref: 4a0cca0fdfd35fd683a6bd7be8383f259a431794
         path: .arbor-v2/acp
         persist-credentials: false
     - name: Check out shared RPC at its release commit
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         repository: trust-arbor/arbor_rpc
-        ref: d48a3d2fdfd8f9545ab266ac7eb5f2b35b99b894
+        ref: 127d66df936a95aba8c293d5c150e9d8cead63d3
         path: .arbor-v2/rpc
         persist-credentials: false
     - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124
@@ -138,7 +138,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         repository: trust-arbor/arbor_rpc
-        ref: d48a3d2fdfd8f9545ab266ac7eb5f2b35b99b894
+        ref: 127d66df936a95aba8c293d5c150e9d8cead63d3
         path: .arbor-v2/rpc
         persist-credentials: false
     - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124
@@ -250,7 +250,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         repository: trust-arbor/arbor_rpc
-        ref: d48a3d2fdfd8f9545ab266ac7eb5f2b35b99b894
+        ref: 127d66df936a95aba8c293d5c150e9d8cead63d3
         path: .arbor-v2/rpc
         persist-credentials: false
 
@@ -349,7 +349,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         repository: trust-arbor/arbor_rpc
-        ref: d48a3d2fdfd8f9545ab266ac7eb5f2b35b99b894
+        ref: 127d66df936a95aba8c293d5c150e9d8cead63d3
         path: .arbor-v2/rpc
         persist-credentials: false
 
@@ -404,7 +404,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         repository: trust-arbor/arbor_rpc
-        ref: d48a3d2fdfd8f9545ab266ac7eb5f2b35b99b894
+        ref: 127d66df936a95aba8c293d5c150e9d8cead63d3
         path: .arbor-v2/rpc
         persist-credentials: false
 
@@ -449,7 +449,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         repository: trust-arbor/arbor_rpc
-        ref: d48a3d2fdfd8f9545ab266ac7eb5f2b35b99b894
+        ref: 127d66df936a95aba8c293d5c150e9d8cead63d3
         path: .arbor-v2/rpc
         persist-credentials: false
     - name: Set up Elixir
@@ -494,7 +494,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         repository: trust-arbor/arbor_rpc
-        ref: d48a3d2fdfd8f9545ab266ac7eb5f2b35b99b894
+        ref: 127d66df936a95aba8c293d5c150e9d8cead63d3
         path: .arbor-v2/rpc
         persist-credentials: false
 
@@ -593,7 +593,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         repository: trust-arbor/arbor_rpc
-        ref: d48a3d2fdfd8f9545ab266ac7eb5f2b35b99b894
+        ref: 127d66df936a95aba8c293d5c150e9d8cead63d3
         path: .arbor-v2/rpc
         persist-credentials: false
 
@@ -680,7 +680,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         repository: trust-arbor/arbor_rpc
-        ref: d48a3d2fdfd8f9545ab266ac7eb5f2b35b99b894
+        ref: 127d66df936a95aba8c293d5c150e9d8cead63d3
         path: .arbor-v2/rpc
         persist-credentials: false
 
@@ -735,7 +735,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         repository: trust-arbor/arbor_rpc
-        ref: d48a3d2fdfd8f9545ab266ac7eb5f2b35b99b894
+        ref: 127d66df936a95aba8c293d5c150e9d8cead63d3
         path: .arbor-v2/rpc
         persist-credentials: false
 

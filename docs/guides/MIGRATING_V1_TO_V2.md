@@ -22,8 +22,8 @@ process death alone does not certify physical IO cleanup.
 
 ExMCP 1.x splits into **ArborMCP** for MCP and **ArborACP** for ACP, with
 independently installable ArborRPC and optional ArborACP adapter packages.
-This guide targets ArborMCP `2.0.0-rc.7`, ArborACP and adapter
-`1.0.0-rc.5`, and ArborRPC `1.0.0-rc.4` combination. Library versions are independent; ACP
+This guide targets ArborMCP `2.0.0-rc.8`, ArborACP and adapter
+`1.0.0-rc.6`, and ArborRPC `1.0.0-rc.5` combination. Library versions are independent; ACP
 protocol versions are a separate upstream concern.
 
 | Library name | Hex package / OTP application | Elixir module namespace |
@@ -37,7 +37,7 @@ Library names in prose use ArborMCP, ArborACP and ArborRPC. Code uses the dotted
 namespaces above; dependency and application configuration uses the lowercase
 package names.
 
-**RC status:** ArborMCP `2.0.0-rc.7` and the other three packages' `1.0.0`
+**RC status:** ArborMCP `2.0.0-rc.8` and the other three packages' `1.0.0`
 release candidates are prepared for publication and ordinary Hex installation. The
 original four `2.0.0-rc.1` versions are retired, with archives and tags preserved.
 Continuous 48-hour qualification remains incomplete: the latest harness attempt
@@ -104,7 +104,7 @@ pin so downstream test results are reproducible:
 ```elixir
 defp deps do
   [
-    {:arbor_mcp, "== 2.0.0-rc.7"}
+    {:arbor_mcp, "== 2.0.0-rc.8"}
   ]
 end
 ```
@@ -113,17 +113,17 @@ Choose additional packages by ownership:
 
 | What your application uses | Direct dependency |
 | --- | --- |
-| MCP clients, handlers, tools, resources or prompts | `{:arbor_mcp, "== 2.0.0-rc.7"}` |
-| Native ACP agents/controllers or the generic adapter contract | `{:arbor_acp, "== 1.0.0-rc.5"}` |
-| Built-in Claude, Codex, Pi or ZCode adapters | `{:arbor_acp_adapters, "== 1.0.0-rc.5"}` |
-| Shared JSON-RPC/framing/subprocess APIs called directly | `{:arbor_rpc, "== 1.0.0-rc.4"}` |
+| MCP clients, handlers, tools, resources or prompts | `{:arbor_mcp, "== 2.0.0-rc.8"}` |
+| Native ACP agents/controllers or the generic adapter contract | `{:arbor_acp, "== 1.0.0-rc.6"}` |
+| Built-in Claude, Codex, Pi or ZCode adapters | `{:arbor_acp_adapters, "== 1.0.0-rc.6"}` |
+| Shared JSON-RPC/framing/subprocess APIs called directly | `{:arbor_rpc, "== 1.0.0-rc.5"}` |
 
 MCP and ACP each bring in `arbor_rpc`; neither brings in the other protocol.
 The adapter bundle brings in ACP and RPC. Native ACP users do not need the
 bundle, and vendor CLI executables remain separate prerequisites. Add a direct
 RPC dependency only when your code uses its API. A compatible prerelease range
-is `~> 2.0.0-rc.7` for MCP, `~> 1.0.0-rc.5` for ACP/adapters, or
-`~> 1.0.0-rc.4` for RPC;
+is `~> 2.0.0-rc.8` for MCP, `~> 1.0.0-rc.6` for ACP/adapters, or
+`~> 1.0.0-rc.5` for RPC;
 an ordinary stable-only constraint does not select these RCs.
 
 For a normal Hex consumer, unset development overrides such as
@@ -195,7 +195,7 @@ For an agent that speaks ACP natively, replace the old MCP-owned ACP facade:
 Arbor.ACP.Client.disconnect(client)
 ```
 
-ArborMCP version `2.0.0-rc.7` and the MCP wire revision are separate identifiers.
+ArborMCP version `2.0.0-rc.8` and the MCP wire revision are separate identifiers.
 The latest stable wire revision in this source is `2026-07-28`.
 `:prefer_modern` permits evidence-based legacy fallback; `:modern_only` and
 `:legacy_only` select an era explicitly. Over stdio, `:prefer_modern` also

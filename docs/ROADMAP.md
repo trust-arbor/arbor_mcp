@@ -1,9 +1,9 @@
 # Arbor package roadmap
 
 The accepted ArborMCP v2 scope is implemented in the source prepared for
-`arbor_mcp` `2.0.0-rc.7`. ArborACP, ArborACP adapters and ArborRPC are newly
-extracted libraries on independent `1.0.0` lines, at `1.0.0-rc.5`, `1.0.0-rc.5`
-and `1.0.0-rc.4`. Their original `2.0.0-rc.1` candidates are retired; existing
+`arbor_mcp` `2.0.0-rc.8`. ArborACP, ArborACP adapters and ArborRPC are newly
+extracted libraries on independent `1.0.0` lines, at `1.0.0-rc.6`, `1.0.0-rc.6`
+and `1.0.0-rc.5`. Their original `2.0.0-rc.1` candidates are retired; existing
 archives and tags remain available. The maintained ExMCP line has released
 `ex_mcp` `1.7.3`.
 

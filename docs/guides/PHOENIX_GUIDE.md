@@ -5,7 +5,7 @@ runtime separately from the host endpoint. The runtime initializes its handler
 once and owns scheduled callbacks, bounded output and configured services. The
 Phoenix request process owns its `Plug.Conn` and the host listener.
 
-This source prepares ArborMCP `2.0.0-rc.7`. This guide describes the Runtime mounting
+This source prepares ArborMCP `2.0.0-rc.8`. This guide describes the Runtime mounting
 contract; see the [RC notes](V2_RELEASE_CANDIDATE.md) for current consumer scope
 and open stable-release gates.
 
@@ -23,7 +23,7 @@ mounting an MCP server route as described below.
 
 ```elixir
 # mix.exs, alongside your existing Phoenix dependencies
-{:arbor_mcp, "== 2.0.0-rc.7"}
+{:arbor_mcp, "== 2.0.0-rc.8"}
 ```
 
 Resolve normally from Hex. Local path dependencies and `ARBOR_RPC_PATH` are
