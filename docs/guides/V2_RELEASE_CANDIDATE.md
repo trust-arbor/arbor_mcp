@@ -6,10 +6,10 @@ tags remain available:
 
 | Package | Replacement candidate | First stable target |
 | --- | --- | --- |
-| ArborMCP (`arbor_mcp`) | `2.0.0-rc.7` | `2.0.0` |
+| ArborMCP (`arbor_mcp`) | `2.0.0-rc.8` | `2.0.0` |
 | ArborRPC (`arbor_rpc`) | `1.0.0-rc.4` | `1.0.0` |
-| ArborACP (`arbor_acp`) | `1.0.0-rc.5` | `1.0.0` |
-| ArborACP adapters (`arbor_acp_adapters`) | `1.0.0-rc.5` | `1.0.0` |
+| ArborACP (`arbor_acp`) | `1.0.0-rc.6` | `1.0.0` |
+| ArborACP adapters (`arbor_acp_adapters`) | `1.0.0-rc.6` | `1.0.0` |
 
 The versions below are prepared for coordinated publication and verification
 through ordinary Hex installation and assembled-release probes. Start with the
@@ -24,11 +24,11 @@ needed for protocol output encoding and is independent of the Elixir version.
 For an MCP application, replace `ex_mcp` with:
 
 ```elixir
-{:arbor_mcp, "== 2.0.0-rc.7"}
+{:arbor_mcp, "== 2.0.0-rc.8"}
 ```
 
-ACP applications use `{:arbor_acp, "== 1.0.0-rc.5"}`. Add
-`{:arbor_acp_adapters, "== 1.0.0-rc.5"}` when using the bundled vendor adapters.
+ACP applications use `{:arbor_acp, "== 1.0.0-rc.6"}`. Add
+`{:arbor_acp_adapters, "== 1.0.0-rc.6"}` when using the bundled vendor adapters.
 `arbor_rpc` is transitive; declare it directly if your code calls `Arbor.RPC.*`.
 Exact versions make a downstream RC report reproducible. Commit the resulting
 lockfile, and use normal Hex resolution without the local package path overrides.
@@ -125,6 +125,22 @@ Codex uses a private connection home and keeps canonical workspace bindings.
 Pi uses private child homes. Caller-owned homes are retained. See the owning
 package changelogs for compatibility options and the exact workspace rules.
 
+ArborMCP `2.0.0-rc.8` replaces `2.0.0-rc.7`. It adds MCP Apps server
+authoring helpers (`Arbor.MCP.Apps`) with a capability-aware text fallback, and
+issuer-bound enterprise IdP authentication (`:idp_auth`, `:as_auth` and
+`:idp_subject`). Automatic OAuth is stricter: it requires discovered S256 PKCE
+support and a supported, non-empty Bearer token with a `token_type`. Published
+Tasks compatibility is corrected. Dependency floors move past the advisories
+published in November 2026, and `mix hex.audit` passes with no exceptions. It
+still requires ArborRPC `~> 1.0.0-rc.4`.
+
+ArborACP and adapters `1.0.0-rc.6` track ACP TypeScript SDK 2.12.0 with no
+change to the v1 wire behaviour, and add the optional `fork_session/3` adapter
+callback. The adapters require ArborACP `1.0.0-rc.6`, so update both together.
+A managed Claude session is answered once Claude Code has confirmed the start,
+and no longer starts when Claude Code skipped an invalid settings file. See the
+owning package changelogs for the adapter fixes and reviewed vendor versions.
+
 Earlier credential-free CLI lifecycle checks do not qualify live model turns.
 No completed continuous 48-hour final-candidate soak is claimed.
 
@@ -133,6 +149,29 @@ harness exceeded the documented request-ID capacity of one persistent MCP peer
 and expected a successful response. All three native child cleanup receipts
 were confirmed, but the MCP BEAM lane did not confirm its public cleanup path.
 The stable 48-hour qualification remains open.
+
+## Upgrading from 2.0.0-rc.7
+
+- Dependency floors rose. Update a lock that holds an older `plug` (now
+  `>= 1.20.4`), `idna` (`>= 8.0.0`) or JSV (`>= 0.28.1`); hosts that select
+  Cowboy need `cowboy` `>= 2.21.0` and `cowlib` `>= 2.22.0`. `mix deps.update`
+  for the named packages is enough; the Bandit requirement is unchanged.
+- Automatic OAuth code authorization returns `:pkce_s256_not_supported` unless
+  the authorization server's metadata advertises S256 PKCE.
+- Automatic token acquisition and refresh reject a response with no
+  `token_type`, an unsupported token type or an empty token. The generic
+  exchange helpers keep their earlier behavior.
+- Client-credentials-only flows reject dynamic client registration and
+  unauthenticated token requests. `DiscoveryFlow` chooses Basic or body
+  client-secret authentication from server metadata and rejects a method the
+  server does not advertise before sending credentials.
+- Tasks: an unknown or unauthorized task ID returns a JSON-RPC invalid-params
+  error, and an input key cannot be reused across rounds.
+- JSV 0.26.2 and later count modern string lengths in Unicode code points and
+  report an indeterminate regex check as a validation error.
+
+The [changelog](../../CHANGELOG.md) records all changes. The next section
+retains the earlier rc.6-to-rc.7 migration guidance.
 
 ## Upgrading from 2.0.0-rc.6
 
@@ -152,7 +191,7 @@ The stable 48-hour qualification remains open.
   transport; request metadata is injected only when that entry is absent.
 
 The [changelog](../../CHANGELOG.md) records all changes and the transport-specific
-contracts. The next section retains the earlier rc.5-to-rc.6 migration guidance.
+contracts. A later section retains the earlier rc.5-to-rc.6 migration guidance.
 
 ## Upgrading from 2.0.0-rc.5
 

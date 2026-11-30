@@ -1,7 +1,7 @@
 # Public API entrypoints
 
 Use role-specific modules for new code. Full signatures and types are in
-[ArborMCP HexDocs](https://hexdocs.pm/arbor_mcp/2.0.0-rc.7/).
+[ArborMCP HexDocs](https://hexdocs.pm/arbor_mcp/2.0.0-rc.8/).
 The [migration guide](guides/MIGRATING_V1_TO_V2.md) explains removed APIs,
 configuration changes and the different return shapes of retained root wrappers.
 
@@ -14,7 +14,7 @@ configuration changes and the different return shapes of retained root wrappers.
 | Collect every list page | `Client.all_tools`, `all_resources`, `all_resource_templates`, `all_prompts` |
 | Start, supervise and stop servers | `Arbor.MCP.Server.start_link/1`, `child_spec/1`, `stop/1,2` |
 | Server callbacks and declarations | `Server.Handler`, `Server.DSL`, [DSL guide](DSL_GUIDE.md) |
-| MCP Apps server authoring (unreleased after rc.7) | `Arbor.MCP.Apps.tool/2`, `resource/1,2`, `html/2,3`, `blob/2,3`, `validate_catalog/2`, `tools_for_client/2`, `visible_to?/2`, capability helpers; [Apps guide](MCP_APPS.md) |
+| MCP Apps server authoring (since `2.0.0-rc.8`) | `Arbor.MCP.Apps.tool/2`, `resource/1,2`, `html/2,3`, `blob/2,3`, `validate_catalog/2`, `tools_for_client/2`, `visible_to?/2`, capability helpers; [Apps guide](MCP_APPS.md) |
 | Callback output and context | `Server.Result`, `Server.Context`, `Content` constructors |
 | Complete response fields | `Arbor.MCP.Response`, including `to_raw/1`, `error?/1`, `text_content/1`, `all_text_content/1`, `structured_content/1` |
 | Operational inspection | `Client.status/1,2`, `Server.stats/1`, with explicit `status!` / `stats!` variants |

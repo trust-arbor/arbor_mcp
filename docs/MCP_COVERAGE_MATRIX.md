@@ -6,7 +6,8 @@ the [release checklist](RELEASING.md). Current results below were reconciled on
 2026-11-01 against [PR #208](https://github.com/trust-arbor/arbor_mcp/pull/208)
 ([`f05a669`](https://github.com/trust-arbor/arbor_mcp/tree/f05a66990a9657aea103641d38a7de0ddfd11248)).
 They describe the tested source checkout, including changes after the published
-`2.0.0-rc.7` candidate; they do not qualify a new Hex release. Historical 1.0
+`2.0.0-rc.7` candidate that `2.0.0-rc.8` packages; they do not by themselves
+qualify a Hex release. Historical 1.0
 qualification is recorded separately below.
 
 ## Protocol Status
@@ -15,8 +16,8 @@ qualification is recorded separately below.
 - **Newest legacy revision:** `2025-11-25`.
 - **Other retained legacy revisions:** `2025-06-18`, `2025-03-26`, and
   `2024-11-05`.
-- **Current source line:** ArborMCP 2.0, based on `2.0.0-rc.7` plus the
-  [unreleased changes](../CHANGELOG.md#unreleased). Stable ArborMCP 2.0 has not
+- **Current source line:** ArborMCP 2.0, prepared as `2.0.0-rc.8`; see the
+  [changelog](../CHANGELOG.md). Stable ArborMCP 2.0 has not
   been released. `2026-07-28` is available through `:prefer_modern` and
   `:modern_only`; it defaults to `:prefer_modern`. Every legacy revision remains
   available, and `:legacy_only` preserves the legacy protocol era.

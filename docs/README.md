@@ -15,7 +15,7 @@
 | Check upstream extension changes | [Extension source tracking](https://github.com/trust-arbor/arbor_mcp/blob/master/docs/EXTENSION_SYNC.md), [baseline assessment](https://github.com/trust-arbor/arbor_mcp/blob/master/docs/MCP_EXTENSION_BASELINE_REVIEW.md) |
 | Check implemented MCP extensions and their tests | [Extension support and conformance coverage](https://github.com/trust-arbor/arbor_mcp/blob/master/docs/MCP_COVERAGE_MATRIX.md#mcp-extensions) |
 
-This source prepares ArborMCP `2.0.0-rc.7` for downstream testing. The
+This source prepares ArborMCP `2.0.0-rc.8` for downstream testing. The
 [RC testing notes](guides/V2_RELEASE_CANDIDATE.md) describe its known limits and
 the remaining stable-release gates. ArborACP and its optional adapters have
 their own [guides](https://github.com/trust-arbor/arbor_acp).

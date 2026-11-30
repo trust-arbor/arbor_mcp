@@ -101,7 +101,7 @@ defmodule Arbor.MCP do
   - **2025-03-26** - Subscriptions, roots, logging, and batch support
   - **2024-11-05** - Initial stable MCP revision
 
-  rc.7 defaults to `protocol_mode: :prefer_modern`, which tries the modern
+  ArborMCP 2.0 defaults to `protocol_mode: :prefer_modern`, which tries the modern
   revision first and retains evidence-based legacy fallback. Use
   `protocol_mode: :modern_only` for a closed modern ecosystem or
   `protocol_mode: :legacy_only` to preserve the legacy protocol era. Exact
