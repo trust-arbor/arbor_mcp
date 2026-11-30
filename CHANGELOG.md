@@ -124,6 +124,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   implemented, and describes dynamic-registration notifications to open legacy
   HTTP session streams.
 
+- `Arbor.MCP.HttpPlug` answered a body larger than `:body_limit` with 413 on
+  the conn from before it read the body and kept the connection open. Under
+  Bandit the connection then waited up to 15 s for the rest of the body, and
+  behind a proxy the next request on that connection could fail. The 413, and
+  the 400 for a body that cannot be read, now go out on the conn of the last
+  read. While part of the body is unread, they carry `connection: close` over
+  HTTP/1.x (RFC 9110, 15.5.14). HTTP/2 forbids that header (RFC 9113, 8.2.2);
+  there the answer ends only the stream. A too large body that was read in
+  full, by the adapter or by an upstream plug as `:raw_body` or parsed params,
+  still gets the 413 and leaves the connection open. A body read error now gets
+  that 400 instead of a 500.
+
 ## [2.0.0-rc.7] — 2026-10-31
 
 ### Added
