@@ -15,6 +15,7 @@ configuration changes and the different return shapes of retained root wrappers.
 | Start, supervise and stop servers | `Arbor.MCP.Server.start_link/1`, `child_spec/1`, `stop/1,2` |
 | Server callbacks and declarations | `Server.Handler`, `Server.DSL`, [DSL guide](DSL_GUIDE.md) |
 | MCP Apps server authoring (since `2.0.0-rc.8`) | `Arbor.MCP.Apps.tool/2`, `resource/1,2`, `html/2,3`, `blob/2,3`, `validate_catalog/2`, `tools_for_client/2`, `visible_to?/2`, capability helpers; [Apps guide](MCP_APPS.md) |
+| Skills extension (since `2.0.0-rc.9`) | `Arbor.MCP.Skills.load/2`, `load_all/2`, `new/2`, `entry/1`, `parse_entry/1`, `verify_file/3`, `manifest_uri/2`, `resolve/2`; `Server.add_skill/3`, `add_skills/3`, `remove_skill/2`; `Client.list_skills/2`, `get_skill/3`, `read_skill_file/4`, `read_resource_directory/3`; [Skills guide](MCP_SKILLS.md) |
 | Callback output and context | `Server.Result`, `Server.Context`, `Content` constructors |
 | Complete response fields | `Arbor.MCP.Response`, including `to_raw/1`, `error?/1`, `text_content/1`, `all_text_content/1`, `structured_content/1` |
 | Operational inspection | `Client.status/1,2`, `Server.stats/1`, with explicit `status!` / `stats!` variants |

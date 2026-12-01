@@ -592,7 +592,10 @@ defmodule Arbor.MCP.Client.Internal.Request do
       "resources/read",
       "prompts/list",
       "prompts/get",
-      "completion/complete"
+      "completion/complete",
+      "skills/list",
+      "skills/get",
+      "resources/directory/read"
     ]
   end
 

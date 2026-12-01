@@ -70,11 +70,11 @@
       "revision": "526201bbc80231daa40ffcdecfc9da4e54e5dc93"
     },
     "modelcontextprotocol/ext-skills": {
-      "assessment": "not_implemented",
-      "notes": "Skills transport methods, manifests and host loading semantics are not implemented.",
+      "assessment": "protocol_and_verification_with_sdk_interop",
+      "notes": "Server and client methods, manifests, verified reads and directory reads are implemented and tested against the TypeScript SDK 2.4.0 in both directions. Host approval, origin and loading duties are documented and left to the embedding host. No official conformance claim.",
       "review_report": "https://github.com/trust-arbor/arbor_mcp/blob/master/docs/MCP_EXTENSION_BASELINE_REVIEW.md",
       "review_status": "reviewed",
-      "revision": "649f7aee87d631ac4d1fdd3b12eef0c6264fdb3a"
+      "revision": "c040fe23ec084fbb540390f994a50c8c75e72f7b"
     },
     "modelcontextprotocol/ext-tasks": {
       "assessment": "implemented_with_documented_limits",

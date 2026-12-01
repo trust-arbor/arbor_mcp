@@ -35,6 +35,25 @@ defmodule Arbor.MCP.Authorization.ScopeValidatorTest do
                "mcp:resources:get"
              ]
 
+      # The Skills extension's methods use the resource scopes: skill files
+      # are resources, and a custom mapper can require something else.
+      assert ScopeValidator.get_required_scopes(%{"method" => "skills/list"}) == [
+               "mcp:resources:list"
+             ]
+
+      assert ScopeValidator.get_required_scopes(%{"method" => "skills/get"}) == [
+               "mcp:resources:get"
+             ]
+
+      assert ScopeValidator.get_required_scopes(%{"method" => "resources/directory/read"}) == [
+               "mcp:resources:list"
+             ]
+
+      assert ScopeValidator.get_required_scopes(
+               %{"method" => "skills/list"},
+               fn %{"method" => "skills/" <> _rest} -> ["mcp:skills:read"] end
+             ) == ["mcp:skills:read"]
+
       assert ScopeValidator.get_required_scopes(%{"method" => "resources/create"}) == [
                "mcp:resources:create"
              ]

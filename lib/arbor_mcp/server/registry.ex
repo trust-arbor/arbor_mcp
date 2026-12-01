@@ -13,15 +13,18 @@ defmodule Arbor.MCP.Server.Registry do
 
   @kinds [:tool, :resource, :resource_template, :prompt]
 
-  @type kind :: :tool | :resource | :resource_template | :prompt
+  @type kind :: :tool | :resource | :resource_template | :prompt | :skill
   @type entry :: %{
-          kind: kind(),
-          id: String.t(),
-          definition: map(),
-          fun: function(),
-          input_schema: term(),
-          output_schema: term(),
-          seq: integer()
+          required(:kind) => kind(),
+          required(:id) => String.t(),
+          required(:definition) => map(),
+          required(:seq) => integer(),
+          optional(:fun) => function(),
+          optional(:input_schema) => term(),
+          optional(:output_schema) => term(),
+          optional(:root) => String.t(),
+          optional(:files) => [{String.t(), String.t()}],
+          optional(:listed) => boolean()
         }
 
   @doc false
@@ -110,6 +113,332 @@ defmodule Arbor.MCP.Server.Registry do
 
   def any?(registry, kind),
     do: :ets.match_object(registry, {{kind, :_}, :_}, 1) != :"$end_of_table"
+
+  # Skills (io.modelcontextprotocol/skills).
+  #
+  # A skill's entry is one row, {:skill, SKILL.md URI}, and each file is one
+  # row, {:skill_file, file URI}, so listing skills never copies file
+  # contents out of the table and a file URI has exactly one content. Skills
+  # can share a file (a nested skill's files also belong to the enclosing
+  # skill), so a file row records which skills own it. Writers take a lock:
+  # two concurrent updates would otherwise each delete the other's files.
+
+  @doc false
+  @spec put_skills(:ets.tid(), [Arbor.MCP.Skills.Skill.t()], keyword()) ::
+          :ok | {:error, term()}
+  def put_skills(registry, skills, opts) when is_list(skills) do
+    locked(registry, fn ->
+      with :ok <- each(skills, &check_skill/1),
+           :ok <- distinct(skills),
+           {:ok, contents} <- batch_contents(skills),
+           :ok <- check_paths(registry, skills, contents),
+           :ok <- check_other_skills(registry, skills, contents) do
+        write_skills(registry, skills, Keyword.get(opts, :listed, true))
+      end
+    end)
+  end
+
+  @doc false
+  @spec delete_skill(:ets.tid(), String.t()) :: :ok | {:error, :not_found}
+  def delete_skill(registry, uri) do
+    locked(registry, fn ->
+      case :ets.lookup(registry, {:skill, uri}) do
+        [{_key, entry}] ->
+          {kept, emptied} = released(registry, for({file, _mime} <- entry.files, do: file), [uri])
+          # The skill goes first: a file may outlive its entry for a moment,
+          # but an entry never advertises a file that is already gone.
+          :ets.delete(registry, {:skill, uri})
+          :ets.insert(registry, kept)
+          Enum.each(emptied, &:ets.delete(registry, &1))
+          :ok
+
+        [] ->
+          {:error, :not_found}
+      end
+    end)
+  end
+
+  defp locked(registry, fun) do
+    :global.trans({{__MODULE__, registry}, self()}, fun, [node()])
+  end
+
+  defp each(items, fun) do
+    Enum.reduce_while(items, :ok, fn item, :ok ->
+      case fun.(item) do
+        :ok -> {:cont, :ok}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  # The manifest must describe exactly the files held, byte for byte: it is
+  # what clients verify against.
+  defp check_skill(%Arbor.MCP.Skills.Skill{resources: resources, files: files} = skill)
+       when is_list(resources) and is_map(files) do
+    described = Map.new(resources, &{&1.uri, {&1.digest, &1.size}})
+
+    held =
+      Map.new(files, fn {uri, %{content: content, mime_type: mime}} when is_binary(mime) ->
+        {uri, {Arbor.MCP.Skills.digest(content), byte_size(content)}}
+      end)
+
+    if described == held and is_map_key(held, skill.uri) and map_size(held) == length(resources),
+      do: :ok,
+      else: {:error, {:invalid_definition, :skill}}
+  rescue
+    _error -> {:error, {:invalid_definition, :skill}}
+  end
+
+  defp check_skill(_skill), do: {:error, {:invalid_definition, :skill}}
+
+  # A skill appears once in an update.
+  defp distinct(skills) do
+    case skills |> Enum.map(& &1.uri) |> Enum.frequencies() |> Enum.find(&(elem(&1, 1) > 1)) do
+      {uri, _count} -> {:error, {:duplicate_skill, uri}}
+      nil -> :ok
+    end
+  end
+
+  # No file may sit where another skill has a directory, in the update or
+  # among the files of the skills that stay.
+  defp check_paths(registry, skills, contents) do
+    replaced = Enum.map(skills, & &1.uri)
+
+    staying =
+      :ets.select(registry, [{{{:skill_file, :"$1"}, %{owners: :"$2"}}, [], [{{:"$1", :"$2"}}]}])
+      |> Enum.reject(fn {uri, owners} ->
+        owners -- replaced == [] or is_map_key(contents, uri)
+      end)
+      |> Enum.map(&elem(&1, 0))
+
+    files = Map.keys(contents) ++ staying
+    all = MapSet.new(files)
+
+    each(files, fn uri ->
+      if Enum.any?(ancestors(uri), &MapSet.member?(all, &1)),
+        do: {:error, {:uri_conflict, uri}},
+        else: :ok
+    end)
+  end
+
+  defp ancestors(uri) do
+    case enclosing_roots(uri) do
+      [_self | above] -> above
+      [] -> []
+    end
+  end
+
+  # One content and one media type per file URI across the skills being
+  # added together.
+  defp batch_contents(skills) do
+    skills
+    |> Enum.flat_map(fn skill ->
+      for %{uri: uri, digest: digest} <- skill.resources,
+          do: {uri, {digest, skill.files[uri].mime_type}}
+    end)
+    |> Enum.reduce_while({:ok, %{}}, fn {uri, content}, {:ok, acc} ->
+      case acc do
+        %{^uri => other} when other != content -> {:halt, {:error, {:uri_conflict, uri}}}
+        _unseen_or_same -> {:cont, {:ok, Map.put(acc, uri, content)}}
+      end
+    end)
+  end
+
+  # A file shared with a skill that is not being replaced must keep the
+  # content that skill's manifest publishes.
+  defp check_other_skills(registry, skills, contents) do
+    replaced = MapSet.new(skills, & &1.uri)
+
+    contents
+    |> Map.keys()
+    |> each(fn uri ->
+      case :ets.lookup(registry, {:skill_file, uri}) do
+        [{_key, %{digest: digest, mime_type: mime, owners: owners}}] ->
+          if {digest, mime} == contents[uri] or Enum.all?(owners, &MapSet.member?(replaced, &1)),
+            do: :ok,
+            else: {:error, {:uri_conflict, uri}}
+
+        [] ->
+          :ok
+      end
+    end)
+  end
+
+  # Every row of the update goes in with one insert, so a reader sees all of
+  # the skills as they were or all of them as they are now, never a manifest
+  # beside another skill's version of a shared file.
+  defp write_skills(registry, skills, listed) do
+    replaced = Enum.map(skills, & &1.uri)
+
+    previous =
+      for uri <- replaced, {_key, entry} <- :ets.lookup(registry, {:skill, uri}), into: %{} do
+        {uri, entry}
+      end
+
+    entries =
+      for skill <- skills do
+        entry = %{
+          kind: :skill,
+          id: skill.uri,
+          root: skill.root,
+          definition: Arbor.MCP.Skills.entry(skill),
+          files: for({uri, file} <- skill.files, do: {uri, file.mime_type}),
+          listed: listed,
+          # A replaced skill keeps its place in the listing, so a client
+          # paging through it does not see the skill twice.
+          seq:
+            case Map.fetch(previous, skill.uri) do
+              {:ok, %{seq: seq}} -> seq
+              :error -> System.unique_integer([:monotonic])
+            end
+        }
+
+        {{:skill, skill.uri}, entry}
+      end
+
+    files =
+      for skill <- skills, {uri, file} <- skill.files, uniq: true do
+        others =
+          case :ets.lookup(registry, {:skill_file, uri}) do
+            [{_key, %{owners: owners}}] -> owners -- replaced
+            [] -> []
+          end
+
+        owners = for(owner <- skills, is_map_key(owner.files, uri), do: owner.uri) ++ others
+
+        row = %{
+          uri: uri,
+          mime_type: file.mime_type,
+          content: file.content,
+          digest: Arbor.MCP.Skills.digest(file.content),
+          owners: Enum.uniq(owners)
+        }
+
+        {{:skill_file, uri}, row}
+      end
+
+    written = MapSet.new(files, fn {{:skill_file, uri}, _row} -> uri end)
+
+    dropped =
+      for {_uri, entry} <- previous,
+          {file, _mime} <- entry.files,
+          not MapSet.member?(written, file),
+          uniq: true,
+          do: file
+
+    {kept, emptied} = released(registry, dropped, replaced)
+    :ets.insert(registry, entries ++ files ++ kept)
+    Enum.each(emptied, &:ets.delete(registry, &1))
+    :ok
+  end
+
+  # The file rows that lose `owners`: those another skill still owns, with
+  # their new owner lists, and the keys of those nobody owns any more.
+  defp released(registry, files, owners) do
+    Enum.reduce(files, {[], []}, fn file, {kept, emptied} ->
+      case :ets.lookup(registry, {:skill_file, file}) do
+        [{key, row}] ->
+          case row.owners -- owners do
+            [] -> {kept, [key | emptied]}
+            rest -> {[{key, %{row | owners: rest}} | kept], emptied}
+          end
+
+        [] ->
+          {kept, emptied}
+      end
+    end)
+  end
+
+  @doc false
+  # One page of listed skills in the order they were first added, and the
+  # position of the last one when more follow.
+  @spec skills_page(:ets.tid() | nil, integer() | nil, pos_integer()) ::
+          {[map()], integer() | nil}
+  def skills_page(nil, _after_seq, _limit), do: {[], nil}
+
+  def skills_page(registry, after_seq, limit) do
+    listed =
+      registry
+      |> entries(:skill)
+      |> Enum.filter(&(&1.listed and (is_nil(after_seq) or &1.seq > after_seq)))
+
+    case Enum.split(listed, limit) do
+      {page, []} -> {page, nil}
+      {page, _more} -> {page, List.last(page).seq}
+    end
+  end
+
+  @doc false
+  @spec skill_file(:ets.tid() | nil, term()) :: {:ok, map()} | :error
+  def skill_file(nil, _uri), do: :error
+
+  def skill_file(registry, uri) when is_binary(uri) do
+    case :ets.lookup(registry, {:skill_file, uri}) do
+      [{_key, file}] -> {:ok, file}
+      [] -> :error
+    end
+  end
+
+  def skill_file(_registry, _uri), do: :error
+
+  @doc false
+  # The direct children of a directory at or below a registered skill's root:
+  # {uri, mime_type} for a file, {uri, :directory} for a subdirectory. Only
+  # the skills that contain the directory contribute, so a skill nested
+  # below it shows only as far as an enclosing skill's manifest includes it.
+  @spec skill_directory(:ets.tid() | nil, term()) ::
+          {:ok, [{String.t(), String.t() | :directory}]} | :not_a_directory | :error
+  def skill_directory(nil, _uri), do: :error
+
+  def skill_directory(registry, uri) when is_binary(uri) do
+    files =
+      for root <- enclosing_roots(uri),
+          {:ok, entry} <- [lookup(registry, :skill, root <> "/SKILL.md")],
+          file <- entry.files,
+          do: file
+
+    files = Enum.uniq_by(files, &elem(&1, 0))
+
+    cond do
+      files == [] -> :error
+      Enum.any?(files, fn {file, _mime} -> file == uri end) -> :not_a_directory
+      true -> directory_children(files, uri <> "/")
+    end
+  end
+
+  def skill_directory(_registry, _uri), do: :error
+
+  # `uri` and each of its ancestors, down to scheme://first-segment.
+  defp enclosing_roots(uri) do
+    case String.split(uri, "://", parts: 2) do
+      [scheme, path] when path != "" ->
+        segments = String.split(path, "/")
+
+        if "" in segments do
+          []
+        else
+          for count <- length(segments)..1//-1,
+              do: scheme <> "://" <> Enum.join(Enum.take(segments, count), "/")
+        end
+
+      _other ->
+        []
+    end
+  end
+
+  defp directory_children(files, prefix) do
+    children =
+      for {file, mime} <- files, String.starts_with?(file, prefix), uniq: true do
+        rest = binary_part(file, byte_size(prefix), byte_size(file) - byte_size(prefix))
+
+        case String.split(rest, "/", parts: 2) do
+          [_name] -> {file, mime}
+          [name, _below] -> {prefix <> name, :directory}
+        end
+      end
+
+    if children == [], do: :error, else: {:ok, Enum.sort(children)}
+  end
 
   defp check_fun(:resource_template, fun) when is_function(fun, 2), do: :ok
   defp check_fun(kind, fun) when kind != :resource_template and is_function(fun, 1), do: :ok
