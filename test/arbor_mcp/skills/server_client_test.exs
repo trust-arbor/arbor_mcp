@@ -473,10 +473,43 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
       assert {:ok, %{skill: %Skill{resources: [_skill_md]}}} =
                Client.get_skill(client, Generated.uri())
 
-      # A cursor for added-skill pages that do not exist is the handler's to
-      # refuse, as any cursor it did not issue is.
+      # A cursor of this server's own never reaches the handler: with no
+      # listed skill left behind it, it ends the listing.
       cursor = Base.url_encode64("arbor-skills:start", padding: false)
-      assert {:error, _reason} = Client.list_skills(client, cursor: cursor)
+      assert {:ok, %{skills: [], next_cursor: nil}} = Client.list_skills(client, cursor: cursor)
+    end
+
+    test "a cursor issued before the added skills were removed ends the listing" do
+      {:ok, server} = Server.start_link(transport: :test, handler: Generated)
+      :ok = Server.add_skill(server, review())
+      client = connect(server)
+
+      assert {:ok, %{next_cursor: cursor}} = Client.list_skills(client, cursor: "page-2")
+      assert is_binary(cursor)
+
+      :ok = Server.remove_skill(server, "skill://code-review/SKILL.md")
+      assert {:ok, %{skills: [], next_cursor: nil}} = Client.list_skills(client, cursor: cursor)
+    end
+
+    test "what the server answers decides directoryRead, not the handler's capabilities" do
+      defmodule Overclaims do
+        @moduledoc false
+        use Arbor.MCP.Server.Handler
+
+        def __server_capabilities__ do
+          %{"extensions" => %{"io.modelcontextprotocol/skills" => %{"directoryRead" => true}}}
+        end
+
+        @impl true
+        def handle_get_skill(uri, state),
+          do:
+            {:error, Arbor.MCP.Error.protocol_error(-32602, "No skill is served at #{uri}"),
+             state}
+      end
+
+      {_server, client} = start(Overclaims)
+      assert {:ok, capabilities} = Client.server_capabilities(client)
+      assert capabilities["extensions"][@extension] == %{}
     end
 
     test "a handler that only lists skills does not serve the extension" do
@@ -574,6 +607,49 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
       assert :ok = Server.add_skills(server, [changed_outer, changed_inner])
       {:ok, %{skill: skill}} = Client.get_skill(client, inner.uri)
       assert {:ok, @inner <> "More.\n"} = Client.read_skill_file(client, skill, shared)
+    end
+
+    test "a skill appears once in an update" do
+      {:ok, wide} = Skills.new(%{"SKILL.md" => @outer, "extra.md" => "x"}, prefix: "acme")
+      {:ok, narrow} = Skills.new(%{"SKILL.md" => @outer}, prefix: "acme")
+      {:ok, server} = Server.start_link(transport: :test, handler: Plain)
+
+      assert {:error, {:duplicate_skill, "skill://acme/refunds/SKILL.md"}} =
+               Server.add_skills(server, [wide, narrow])
+    end
+
+    test "a file may not sit where another skill has a directory" do
+      {:ok, outer} = Skills.new(%{"SKILL.md" => @outer, "disputes" => "a file"}, prefix: "acme")
+      {:ok, inner} = Skills.new(%{"SKILL.md" => @inner}, prefix: "acme/refunds")
+      {:ok, server} = Server.start_link(transport: :test, handler: Plain)
+
+      assert {:error, {:uri_conflict, _uri}} = Server.add_skills(server, [outer, inner])
+
+      :ok = Server.add_skill(server, outer)
+      assert {:error, {:uri_conflict, _uri}} = Server.add_skill(server, inner)
+
+      :ok = Server.remove_skill(server, outer.uri)
+      :ok = Server.add_skill(server, inner)
+      assert {:error, {:uri_conflict, _uri}} = Server.add_skill(server, outer)
+    end
+
+    test "a file one skill drops stays while another skill still publishes it" do
+      {outer, inner} = nested()
+      {:ok, server} = Server.start_link(transport: :test, handler: Plain)
+      :ok = Server.add_skills(server, [outer, inner])
+      client = connect(server)
+
+      # The enclosing skill stops including the nested one's file.
+      {:ok, slim} = Skills.new(%{"SKILL.md" => @outer}, prefix: "acme")
+      :ok = Server.add_skill(server, slim)
+
+      {:ok, %{skill: skill}} = Client.get_skill(client, inner.uri)
+      assert {:ok, @inner} = Client.read_skill_file(client, skill, inner.uri)
+
+      :ok = Server.remove_skill(server, inner.uri)
+
+      assert {:error, %{"code" => -32602}} =
+               Client.read_resource(client, inner.uri, format: :map)
     end
 
     test "a shared file has one media type" do
@@ -712,6 +788,26 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
 
       {:ok, %{skill: skill}} = Client.get_skill(client, uri)
       assert {:ok, @review} = Client.read_skill_file(client, skill, uri)
+    end
+  end
+
+  describe "reading a skill's files" do
+    test "needs the extension, like the other client functions" do
+      {_server, client} = start(Plain)
+
+      assert {:error, :skills_not_supported} =
+               Client.read_skill_file(client, review(), "skill://code-review/SKILL.md")
+    end
+
+    test "accepts the client's progress options" do
+      {_server, client} = start_with([review()])
+      {:ok, %{skill: skill}} = Client.get_skill(client, "skill://code-review/SKILL.md")
+
+      assert {:ok, @review} =
+               Client.read_skill_file(client, skill, skill.uri, progress_to: self())
+
+      assert {:ok, @review} =
+               Client.read_skill_file(client, skill, skill.uri, reset_timeout_on_progress: true)
     end
   end
 

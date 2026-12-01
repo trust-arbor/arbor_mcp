@@ -129,7 +129,9 @@ defmodule Arbor.MCP.Server.Registry do
   def put_skills(registry, skills, opts) when is_list(skills) do
     locked(registry, fn ->
       with :ok <- each(skills, &check_skill/1),
+           :ok <- distinct(skills),
            {:ok, contents} <- batch_contents(skills),
+           :ok <- check_paths(registry, skills, contents),
            :ok <- check_other_skills(registry, skills, contents) do
         write_skills(registry, skills, Keyword.get(opts, :listed, true))
       end
@@ -188,6 +190,43 @@ defmodule Arbor.MCP.Server.Registry do
   end
 
   defp check_skill(_skill), do: {:error, {:invalid_definition, :skill}}
+
+  # A skill appears once in an update.
+  defp distinct(skills) do
+    case skills |> Enum.map(& &1.uri) |> Enum.frequencies() |> Enum.find(&(elem(&1, 1) > 1)) do
+      {uri, _count} -> {:error, {:duplicate_skill, uri}}
+      nil -> :ok
+    end
+  end
+
+  # No file may sit where another skill has a directory, in the update or
+  # among the files of the skills that stay.
+  defp check_paths(registry, skills, contents) do
+    replaced = Enum.map(skills, & &1.uri)
+
+    staying =
+      :ets.select(registry, [{{{:skill_file, :"$1"}, %{owners: :"$2"}}, [], [{{:"$1", :"$2"}}]}])
+      |> Enum.reject(fn {uri, owners} ->
+        owners -- replaced == [] or is_map_key(contents, uri)
+      end)
+      |> Enum.map(&elem(&1, 0))
+
+    files = Map.keys(contents) ++ staying
+    all = MapSet.new(files)
+
+    each(files, fn uri ->
+      if Enum.any?(ancestors(uri), &MapSet.member?(all, &1)),
+        do: {:error, {:uri_conflict, uri}},
+        else: :ok
+    end)
+  end
+
+  defp ancestors(uri) do
+    case enclosing_roots(uri) do
+      [_self | above] -> above
+      [] -> []
+    end
+  end
 
   # One content and one media type per file URI across the skills being
   # added together.

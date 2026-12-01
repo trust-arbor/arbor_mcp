@@ -469,9 +469,15 @@ defmodule Arbor.MCP.SkillsTest do
 
     test "loads the directory itself when it is a skill", %{tmp_dir: tmp_dir} do
       dir = code_review(tmp_dir)
+      nested = "---\nname: style\ndescription: Style rules.\n---\n"
+      write_skill(dir, "style", %{"SKILL.md" => nested})
 
-      assert {:ok, [%Skill{uri: "skill://team/code-review/SKILL.md"}]} =
-               Skills.load_all(dir, prefix: "team")
+      assert {:ok, [outer, inner]} = Skills.load_all(dir, prefix: "team")
+      assert outer.uri == "skill://team/code-review/SKILL.md"
+      # The nested skill sits below the directory's own name, at the URI the
+      # enclosing skill's manifest gives its SKILL.md.
+      assert inner.uri == "skill://team/code-review/style/SKILL.md"
+      assert inner.uri in Enum.map(outer.resources, & &1.uri)
     end
 
     test "names the directory of an invalid skill", %{tmp_dir: tmp_dir} do
@@ -565,8 +571,10 @@ defmodule Arbor.MCP.SkillsTest do
         assert {:error, {:invalid_entry, _message}} = Skills.parse_entry(entry), twice
       end
 
-      assert {:error, {:invalid_entry, "_meta must be an object"}} =
-               Skills.parse_entry(Map.put(base, "_meta", "bad"))
+      for meta <- ["bad", nil, []] do
+        assert {:error, {:invalid_entry, "_meta must be an object"}} =
+                 Skills.parse_entry(Map.put(base, "_meta", meta))
+      end
 
       for uri <- [
             "a/SKILL.md",

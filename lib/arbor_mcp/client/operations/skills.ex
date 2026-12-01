@@ -11,7 +11,6 @@ defmodule Arbor.MCP.Client.Operations.Skills do
   alias Arbor.MCP.Client.Types
   alias Arbor.MCP.Error
   alias Arbor.MCP.Internal.RequestParams
-  alias Arbor.MCP.Protocol.ErrorCodes
   alias Arbor.MCP.Skills
   alias Arbor.MCP.Skills.{Extension, Skill}
 
@@ -19,21 +18,21 @@ defmodule Arbor.MCP.Client.Operations.Skills do
           skills: [Skill.t()],
           invalid: [%{entry: term(), reason: term()}],
           next_cursor: String.t() | nil,
-          ttl_ms: non_neg_integer() | nil,
-          cache_scope: String.t() | nil
+          ttl_ms: non_neg_integer(),
+          cache_scope: String.t()
         }
 
   @type directory :: %{
           resources: [map()],
           next_cursor: String.t() | nil,
-          ttl_ms: non_neg_integer() | nil,
-          cache_scope: String.t() | nil
+          ttl_ms: non_neg_integer(),
+          cache_scope: String.t()
         }
 
   @type entry :: %{
           skill: Skill.t(),
-          ttl_ms: non_neg_integer() | nil,
-          cache_scope: String.t() | nil
+          ttl_ms: non_neg_integer(),
+          cache_scope: String.t()
         }
 
   @doc "Requests one page of the skills a server lists."
@@ -96,7 +95,8 @@ defmodule Arbor.MCP.Client.Operations.Skills do
   @spec read_file(Types.client(), Skill.t(), String.t(), Types.request_opts()) ::
           {:ok, binary()} | {:error, term()}
   def read_file(client, %Skill{} = skill, uri, opts \\ []) when is_binary(uri) do
-    with {:ok, listed} <- listed(skill, uri),
+    with :ok <- require_extension(client),
+         {:ok, listed} <- listed(skill, uri),
          {:ok, result} <- request(client, "resources/read", RequestParams.uri(listed), opts),
          {:ok, contents} <- field(result, "contents", &is_list/1),
          {:ok, content} <- content(contents, listed),
@@ -161,11 +161,31 @@ defmodule Arbor.MCP.Client.Operations.Skills do
       |> Keyword.drop([:input_responses, :request_state])
       |> Keyword.merge(format: :map, mrtr: :manual)
 
+    params = with_progress_token(params, opts)
+
     case ClientRequest.make_request(client, method, params, opts, 10_000) do
-      {:ok, %{"resultType" => "complete"} = result} -> {:ok, result}
+      {:ok, %{"resultType" => type} = result} when type != "complete" -> invalid(result)
+      {:ok, %{} = result} -> {:ok, result}
       {:ok, other} -> invalid(other)
       {:input_required, _round} -> {:error, {:invalid_result, :input_required}}
       {:error, reason} -> {:error, error(reason)}
+    end
+  end
+
+  # A manual round wants the caller's own progress token, to keep it stable
+  # across continuations. These requests never continue, so one is made up.
+  defp with_progress_token(params, opts) do
+    if Keyword.has_key?(opts, :progress_to) or Keyword.get(opts, :reset_timeout_on_progress) do
+      token = "skills-#{System.unique_integer([:positive])}"
+
+      Map.update(
+        params,
+        "_meta",
+        %{"progressToken" => token},
+        &Map.put_new(&1, "progressToken", token)
+      )
+    else
+      params
     end
   end
 
@@ -184,13 +204,8 @@ defmodule Arbor.MCP.Client.Operations.Skills do
   end
 
   # A result the client itself refused, such as one without its cache hints.
-  defp error(%{type: type} = error) when is_atom(type) and not is_struct(error) do
-    Error.protocol_error(
-      ErrorCodes.invalid_params(),
-      to_string(Map.get(error, :message) || "The server's result was refused"),
-      Map.take(error, [:type, :reason])
-    )
-  end
+  defp error(%{type: :protocol_error, reason: reason} = error) when not is_struct(error),
+    do: {:invalid_result, reason}
 
   defp error(reason), do: reason
 

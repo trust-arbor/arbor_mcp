@@ -183,8 +183,8 @@ page.
 ```
 
 Each skill is an `Arbor.MCP.Skills.Skill` with its `:uri`, `:frontmatter` and
-`:resources`, the complete manifest. The client functions send nothing to a
-server that did not declare the extension, and return
+`:resources`, the complete manifest. The four client functions send nothing
+to a server that did not declare the extension, and return
 `{:error, :skills_not_supported}`. JSON-RPC and transport errors come back as
 `Arbor.MCP.Error` structs. These requests never use the client's response
 cache, and a server that answers one by asking for input (elicitation,

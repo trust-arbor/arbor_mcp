@@ -522,7 +522,9 @@ defmodule Arbor.MCP.Server.Dispatch do
         {:response, method_not_found(ctx.id, ctx.method), state}
 
       # A cursor this server issued continues through the added skills.
-      {true, {:ok, position}} when not is_nil(position) and (listed? or not handler?) ->
+      # A cursor this server issued continues through the added skills, and
+      # never reaches the handler, even if those skills are gone by now.
+      {true, {:ok, position}} when not is_nil(position) ->
         registered_skills(ctx, registry, position, state)
 
       {true, _handler_cursor} when handler? ->
@@ -693,8 +695,18 @@ defmodule Arbor.MCP.Server.Dispatch do
   # answers skills/get.
   defp with_skills_capability(capabilities, module) do
     if Registry.any?(Registry.current(), :skill) or exported?(module, :handle_get_skill, 2),
-      do: SkillsExtension.put_capability(capabilities, directory_read: directory_read?(module)),
+      do: capabilities |> SkillsExtension.put_capability() |> directory_read(module),
       else: capabilities
+  end
+
+  # What the server answers decides directoryRead, whatever a handler's own
+  # capabilities say.
+  defp directory_read(capabilities, module) do
+    update_in(capabilities, ["extensions", SkillsExtension.identifier()], fn settings ->
+      if directory_read?(module),
+        do: Map.put(settings, "directoryRead", true),
+        else: Map.delete(settings, "directoryRead")
+    end)
   end
 
   # directoryRead promises every skill directory the server serves. The

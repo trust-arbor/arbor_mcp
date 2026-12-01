@@ -23,7 +23,8 @@ defmodule Arbor.MCP.Skills do
       :ok = Arbor.MCP.Server.add_skill(server, skill)
 
   The server then declares the extension, lists the skill, answers
-  `skills/get` for it, serves its files and lists its directories. `load/2`
+  `skills/get` for it, serves its files and lists its directories (see
+  `Arbor.MCP.Server.add_skill/3` for the one exception). `load/2`
   reads every file into memory once, so the digests it publishes always match
   the bytes it serves; load the directory again to publish a change.
 
@@ -189,14 +190,23 @@ defmodule Arbor.MCP.Skills do
     with {:ok, base} <- prefix_segments(Keyword.get(opts, :prefix)) |> tag(directory),
          :ok <- real_directory(directory) |> tag(directory),
          {:ok, paths} <- walk(directory, exclude, :skip) |> tag(directory) do
-      paths
-      |> Enum.map(&elem(&1, 0))
-      |> Enum.filter(&(Path.basename(&1) == @skill_md))
-      |> Enum.map(&(&1 |> Path.dirname() |> Path.split() |> Enum.reject(fn s -> s == "." end)))
-      |> Enum.sort()
+      found =
+        paths
+        |> Enum.map(&elem(&1, 0))
+        |> Enum.filter(&(Path.basename(&1) == @skill_md))
+        |> Enum.map(&(&1 |> Path.dirname() |> Path.split() |> Enum.reject(fn s -> s == "." end)))
+        |> Enum.sort()
+
+      # When the directory is itself a skill, the skills nested in it sit
+      # below its name.
+      enclosing = if [] in found, do: [Path.basename(directory)], else: []
+
+      found
       |> Enum.reduce_while({:ok, []}, fn segments, {:ok, acc} ->
         skill_dir = Path.join([directory | segments])
-        prefix = base ++ Enum.drop(segments, -1)
+
+        prefix =
+          if segments == [], do: base, else: base ++ enclosing ++ Enum.drop(segments, -1)
 
         case load(skill_dir, Keyword.put(opts, :prefix, prefix)) do
           {:ok, skill} -> {:cont, {:ok, [skill | acc]}}
@@ -280,8 +290,10 @@ defmodule Arbor.MCP.Skills do
          :ok <- Frontmatter.validate(frontmatter),
          :ok <- name_matches(root, frontmatter["name"]),
          {:ok, resources} <- entry_resources(Map.get(entry, "resources"), uri, root) do
-      case Map.get(entry, "_meta") do
-        meta when is_nil(meta) or (is_map(meta) and not is_struct(meta)) ->
+      case Map.get(entry, "_meta", :absent) do
+        meta when meta == :absent or (is_map(meta) and not is_struct(meta)) ->
+          meta = if meta == :absent, do: nil, else: meta
+
           {:ok,
            %Skill{
              uri: uri,
@@ -358,8 +370,9 @@ defmodule Arbor.MCP.Skills do
   For a skill with a manifest this is the manifest's own spelling of `uri`,
   matched exactly or after percent-decoding, so `my%20file.md` and a
   differently encoded form of the same name find the same entry. For a
-  dynamic skill, which has no manifest, it is `uri` itself when that is the
-  `SKILL.md` or a path inside the skill's directory.
+  dynamic skill, which has no manifest, it is the skill's own URI for any
+  spelling of its `SKILL.md`, and `uri` itself for another path inside the
+  skill's directory.
 
   Returns `:error` for a file the skill does not contain.
   """
@@ -556,10 +569,6 @@ defmodule Arbor.MCP.Skills do
       # Two spellings of one path are one file listed twice.
       length(Enum.uniq_by(uris, &inside(root, &1))) != length(uris) ->
         {:error, {:invalid_entry, "resources lists a file more than once"}}
-
-      # The SKILL.md is listed under the entry's own URI, not another spelling.
-      Enum.any?(uris, &(&1 != uri and inside(root, &1) == {:ok, [@skill_md]})) ->
-        {:error, {:invalid_entry, "resources must list the SKILL.md by the entry's uri"}}
 
       true ->
         {:ok, parsed}

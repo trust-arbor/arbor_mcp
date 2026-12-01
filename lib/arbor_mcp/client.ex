@@ -928,8 +928,8 @@ defmodule Arbor.MCP.Client do
   here, or `:timeout` and `:not_connected` as for other client calls.
 
   These requests never use the client's response cache, and a server that
-  answers one by asking for input (elicitation, sampling or roots) is refused
-  with `{:error, {:invalid_result, :input_required}}` rather than answered.
+  answers one by asking for input (elicitation, sampling or roots) gets an
+  error back, not an answer: the client's handlers are not called.
   """
   @spec list_skills(t(), keyword()) ::
           {:ok, SkillOperations.listing()} | {:error, term()}
