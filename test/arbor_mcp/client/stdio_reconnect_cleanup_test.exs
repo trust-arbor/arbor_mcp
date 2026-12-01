@@ -69,7 +69,7 @@ defmodule Arbor.MCP.Client.StdioReconnectCleanupTest do
 
       {:ok, client} =
         start_client(:once, :modern_only, log,
-          health_check_interval: 1_000,
+          health_check_interval: nil,
           cleanup_timeout: 600,
           reconnect: true,
           reconnect_backoff: [initial: 10, max: 40]
@@ -77,7 +77,7 @@ defmodule Arbor.MCP.Client.StdioReconnectCleanupTest do
 
       on_exit(fn -> stop(client) end)
 
-      suspend_after_first_ping(client, log)
+      hang_and_check_health(client, log)
 
       assert_receive {:reconnect, :cleanup_unconfirmed, ^client, metadata}, 10_000
       assert {:server_stop_unconfirmed, {:error, _cleanup}} = metadata.reason
@@ -125,14 +125,14 @@ defmodule Arbor.MCP.Client.StdioReconnectCleanupTest do
       {:ok, client} =
         start_client(:once, :modern_only, log,
           reliability: [circuit_breaker: [failure_threshold: 5]],
-          health_check_interval: 1_000,
+          health_check_interval: nil,
           cleanup_timeout: 600,
           reconnect: true,
           reconnect_backoff: [initial: 10, max: 40]
         )
 
       on_exit(fn -> stop(client) end)
-      suspend_after_first_ping(client, log)
+      hang_and_check_health(client, log)
 
       assert_receive {:reconnect, :cleanup_unconfirmed, ^client, _metadata}, 10_000
       refute_received {:reconnect, :success, ^client, _metadata}
@@ -153,7 +153,7 @@ defmodule Arbor.MCP.Client.StdioReconnectCleanupTest do
           {:stdio, command: command},
           [
             protocol_mode: :modern_only,
-            health_check_interval: 600,
+            health_check_interval: nil,
             reconnect: true,
             reconnect_backoff: [initial: 10, max: 40],
             # The client's own cleanup budget, well short of the 3.5 s the
@@ -161,13 +161,13 @@ defmodule Arbor.MCP.Client.StdioReconnectCleanupTest do
             client_cleanup_timeout: 1_000
           ],
           fn client ->
-            suspend_after_first_ping(client, log)
             suspended = System.monotonic_time(:millisecond)
+            hang_and_check_health(client, log)
 
             assert_receive {:reconnect, :cleanup_unconfirmed, ^client, metadata}, 10_000
             elapsed = System.monotonic_time(:millisecond) - suspended
 
-            # One 600 ms health-check interval, then a close cut off at the
+            # The health check that gives up, then a close cut off at the
             # 1 s budget; the stdio close itself would take 3.5 s.
             assert elapsed < 3_000, "the client was held for #{elapsed} ms"
             assert {:server_stop_unconfirmed, {:error, _cleanup}} = metadata.reason
@@ -294,18 +294,21 @@ defmodule Arbor.MCP.Client.StdioReconnectCleanupTest do
   end
 
   # The live stdio actors `client` owns.
-  # Keeps the server's actor from answering anything, closing included, once
-  # the server has read the first ping.
+  # Makes the server hang and has the client's health check give up on it:
+  # the server reads one ping it never answers, its actor is then kept from
+  # answering anything, closing included, and the next health check finds
+  # the ping unanswered and tears the connection down.
   #
-  # The suspension has to land between that ping and the next health check,
-  # one interval later, which tears the connection down and takes the actor
-  # with it. So the actor is found before the wait (scanning every process
-  # for it took long enough on a loaded runner to miss a 300 ms interval),
-  # and the tests that use this give the interval room.
-  defp suspend_after_first_ping(client, log) do
+  # The client's own timer is off (`health_check_interval: nil`) and the two
+  # health checks are sent by hand, so nothing here races that timer. With
+  # the timer running, the suspension had to land within one interval of the
+  # first ping, and on a loaded runner the actor was sometimes gone by then.
+  defp hang_and_check_health(client, log) do
     [actor] = stdio_actors(client)
+    send(client, :health_check)
     :ok = TestHelpers.wait_until(fn -> length(methods(log)) >= 2 end, timeout: 5_000)
     true = :erlang.suspend_process(actor)
+    send(client, :health_check)
     actor
   end
 
