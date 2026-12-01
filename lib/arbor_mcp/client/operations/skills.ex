@@ -113,13 +113,17 @@ defmodule Arbor.MCP.Client.Operations.Skills do
   defp refetch(client, skill, uri, opts, started, reason) do
     elapsed = System.monotonic_time(:millisecond) - started
 
+    # The caller's total limit: :timeout, or :max_total_timeout when
+    # :timeout only bounds the wait between progress notifications.
+    limit = if opts[:reset_timeout_on_progress] == true, do: :max_total_timeout, else: :timeout
+
     opts =
-      case Keyword.get(opts, :timeout) do
-        timeout when is_integer(timeout) -> Keyword.put(opts, :timeout, timeout - elapsed)
+      case Keyword.get(opts, limit) do
+        total when is_integer(total) -> Keyword.put(opts, limit, total - elapsed)
         _default -> opts
       end
 
-    if is_integer(opts[:timeout]) and opts[:timeout] <= 0 do
+    if is_integer(opts[limit]) and opts[limit] <= 0 do
       {:error, reason}
     else
       case fetch(client, skill, uri, Keyword.put(opts, :cache_mode, :refresh)) do
@@ -137,7 +141,9 @@ defmodule Arbor.MCP.Client.Operations.Skills do
     opts = Keyword.put(opts, :mark_cache_hit, true)
 
     with {:ok, result} <- request(client, "resources/read", RequestParams.uri(uri), opts) do
-      cache_hit? = Map.get(result, :cache_hit) == true
+      # The mark is this module's own; it is not part of the result.
+      {cache_hit, result} = Map.pop(result, :cache_hit)
+      cache_hit? = cache_hit == true
 
       with {:ok, contents} <- field(result, "contents", &is_list/1),
            {:ok, content} <- content(contents, uri),

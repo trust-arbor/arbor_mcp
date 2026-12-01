@@ -57,7 +57,6 @@ defmodule Arbor.MCP.Server.Registry do
 
     with :ok <- check_fun(kind, fun),
          {:ok, id} <- identifier(kind, definition),
-         :ok <- not_a_skill_file(registry, kind, id),
          {:ok, definition, input, output} <- schemas(kind, definition) do
       entry = %{
         kind: kind,
@@ -69,25 +68,56 @@ defmodule Arbor.MCP.Server.Registry do
         seq: System.unique_integer([:monotonic])
       }
 
-      :ets.insert(registry, {{kind, id}, entry})
-      :ok
+      insert(registry, kind, id, entry)
     end
   end
 
   def put(_registry, kind, _definition, _fun), do: {:error, {:invalid_definition, kind}}
 
+  # A resource is checked against the skills' files and inserted under the
+  # skills' write lock, so neither can slip in between the other's check and
+  # its write.
+  defp insert(registry, :resource, uri, entry) do
+    locked(registry, fn ->
+      with :ok <- not_a_skill_file(registry, uri) do
+        :ets.insert(registry, {{:resource, uri}, entry})
+        :ok
+      end
+    end)
+  end
+
+  defp insert(registry, kind, id, entry) do
+    :ets.insert(registry, {{kind, id}, entry})
+    :ok
+  end
+
   # A URI is a skill's file or a resource added by hand, never both: the
   # list entry and the bytes read would otherwise have different owners.
-  defp not_a_skill_file(registry, :resource, uri) do
+  defp not_a_skill_file(registry, uri) do
     if match?({:ok, _file}, skill_file(registry, uri)),
       do: {:error, {:uri_conflict, uri}},
       else: :ok
   end
 
-  defp not_a_skill_file(_registry, _kind, _id), do: :ok
-
   @doc false
   @spec delete(:ets.tid(), kind(), String.t()) :: :ok | {:error, :not_found}
+  # A resource a skill listed is the skill's to remove, with remove_skill/2.
+  def delete(registry, :resource, uri) do
+    locked(registry, fn ->
+      case :ets.lookup(registry, {:resource, uri}) do
+        [{_key, %{skill: true}}] ->
+          {:error, :not_found}
+
+        [{key, _entry}] ->
+          :ets.delete(registry, key)
+          :ok
+
+        [] ->
+          {:error, :not_found}
+      end
+    end)
+  end
+
   def delete(registry, kind, id) do
     case :ets.take(registry, {kind, id}) do
       [_entry] -> :ok
@@ -285,7 +315,7 @@ defmodule Arbor.MCP.Server.Registry do
   # the skills as they were or all of them as they are now, never a manifest
   # beside another skill's version of a shared file.
   defp write_skills(registry, skills, opts) do
-    resource? = Keyword.get(opts, :list_resource, false)
+    resource? = Keyword.get(opts, :list_resource, false) == true
     replaced = Enum.map(skills, & &1.uri)
 
     previous =
@@ -304,7 +334,7 @@ defmodule Arbor.MCP.Server.Registry do
           uniq: true,
           do: file
 
-    resources = if resource?, do: Enum.map(skills, &skill_resource/1), else: []
+    resources = if resource?, do: Enum.map(skills, &skill_resource(registry, &1)), else: []
 
     # What resources/list shows changes when a listed entry is new or
     # described differently, or when one is dropped.
@@ -388,7 +418,14 @@ defmodule Arbor.MCP.Server.Registry do
   # resources/list, described by its frontmatter as the Skills specification
   # recommends. Reads never reach the function: dispatch serves a skill's
   # files from their own rows first.
-  defp skill_resource(skill) do
+  defp skill_resource(registry, skill) do
+    # A skill listed again keeps its place in resources/list.
+    seq =
+      case :ets.lookup(registry, {:resource, skill.uri}) do
+        [{_key, %{skill: true, seq: seq}}] -> seq
+        _new -> System.unique_integer([:monotonic])
+      end
+
     entry = %{
       kind: :resource,
       id: skill.uri,
@@ -407,7 +444,7 @@ defmodule Arbor.MCP.Server.Registry do
       end,
       input_schema: nil,
       output_schema: nil,
-      seq: System.unique_integer([:monotonic]),
+      seq: seq,
       skill: true
     }
 

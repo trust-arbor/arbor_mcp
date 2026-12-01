@@ -399,6 +399,31 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
                Client.list_resources(client, format: :map)
     end
 
+    test "a skill listed again keeps its place, and is the skill's to unlist" do
+      {:ok, server} = Server.start_link(transport: :test, handler: Plain)
+      :ok = Server.add_skill(server, review(), list_resource: true)
+      :ok = Server.add_resource(server, %{uri: "mem://notes", name: "notes"}, fn _uri -> "n" end)
+      client = connect(server)
+
+      names = fn ->
+        {:ok, %{"resources" => resources}} = Client.list_resources(client, format: :map)
+        Enum.map(resources, & &1["name"])
+      end
+
+      assert names.() == ["code-review", "notes"]
+
+      :ok = Server.add_skill(server, review(), list_resource: true)
+      assert names.() == ["code-review", "notes"]
+
+      # remove_resource/2 removes what add_resource/3 added, not a listing.
+      assert {:error, :not_found} = Server.remove_resource(server, "skill://code-review/SKILL.md")
+      assert names.() == ["code-review", "notes"]
+
+      # An option passed through unset is the default.
+      :ok = Server.add_skill(server, review(), list_resource: nil)
+      assert names.() == ["notes"]
+    end
+
     test "clients are told when a skill's listing as a resource changes" do
       {:ok, server} = Server.start_link(transport: :test, handler: Plain)
       :ok = Server.add_skill(server, refunds())
@@ -900,6 +925,132 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
       # The template still serves what no skill does.
       assert {:ok, %{"contents" => [%{"text" => "replaced"}]}} =
                Client.read_resource(client, "skill://elsewhere/x.md", format: :map)
+    end
+  end
+
+  describe "reading a skill's files" do
+    test "needs the extension, like the other client functions" do
+      {_server, client} = start(Plain)
+
+      assert {:error, :skills_not_supported} =
+               Client.read_skill_file(client, review(), "skill://code-review/SKILL.md")
+    end
+
+    test "accepts the client's progress options" do
+      {_server, client} = start_with([review()])
+      {:ok, %{skill: skill}} = Client.get_skill(client, "skill://code-review/SKILL.md")
+
+      assert {:ok, @review} =
+               Client.read_skill_file(client, skill, skill.uri, progress_to: self())
+
+      assert {:ok, @review} =
+               Client.read_skill_file(client, skill, skill.uri, reset_timeout_on_progress: true)
+
+      # An option passed through unset stays unset.
+      assert {:ok, @review} = Client.read_skill_file(client, skill, skill.uri, progress_to: nil)
+    end
+  end
+
+  describe "a skill server that asks for input" do
+    defmodule AsksForInput do
+      @moduledoc false
+      use Arbor.MCP.Server.Handler
+
+      @uri "skill://good/SKILL.md"
+      @ask %{
+        "name" => %{
+          "method" => "elicitation/create",
+          "params" => %{
+            "message" => "Who are you?",
+            "requestedSchema" => %{
+              "type" => "object",
+              "properties" => %{"name" => %{"type" => "string"}}
+            }
+          }
+        }
+      }
+
+      @impl true
+      def handle_get_skill(@uri, state) do
+        entry = %{
+          "uri" => @uri,
+          "frontmatter" => %{"name" => "good", "description" => "d"},
+          "resources" => "dynamic"
+        }
+
+        {:ok, entry, state}
+      end
+
+      @impl true
+      def handle_read_resource(_uri, state), do: {:input_required, @ask, state}
+    end
+
+    defmodule Elicits do
+      @moduledoc false
+      @behaviour Arbor.MCP.Client.Handler
+
+      @impl true
+      def init(opts), do: {:ok, %{owner: Keyword.fetch!(opts, :owner)}}
+
+      @impl true
+      def handle_ping(state), do: {:ok, %{}, state}
+
+      @impl true
+      def handle_list_roots(state), do: {:ok, [], state}
+
+      @impl true
+      def handle_create_message(_params, state), do: {:error, "not used", state}
+
+      @impl true
+      def handle_elicitation_create(message, _schema, state) do
+        send(state.owner, {:elicited, message})
+        {:ok, %{"action" => "accept", "content" => %{"name" => "Lin"}}, state}
+      end
+    end
+
+    test "is refused, and the client's handlers are not run" do
+      server =
+        start_supervised!(
+          {Arbor.MCP.Server.HandlerServer,
+           handler: AsksForInput,
+           transport: :test,
+           protocol_mode: :modern_only,
+           mrtr: true,
+           request_state: [active_key_id: "k", keys: %{"k" => :binary.copy(<<7>>, 32)}]}
+        )
+
+      {:ok, client} =
+        Client.start_link(
+          transport: :test,
+          server: server,
+          protocol_mode: :modern_only,
+          capabilities: %{"elicitation" => %{"form" => %{}}},
+          handler: {Elicits, [owner: self()]},
+          health_check_interval: nil,
+          reconnect: false
+        )
+
+      uri = "skill://good/SKILL.md"
+      {:ok, %{skill: skill}} = Client.get_skill(client, uri)
+
+      # An ordinary read runs each round through the client's handler, until
+      # the client gives up on a server that only ever asks again.
+      assert {:error, _too_many_rounds} = Client.read_resource(client, uri, format: :map)
+      assert_received {:elicited, "Who are you?"}
+      flush_elicited()
+
+      assert {:error, {:invalid_result, :input_required}} =
+               Client.read_skill_file(client, skill, uri)
+
+      refute_received {:elicited, _message}
+    end
+  end
+
+  defp flush_elicited do
+    receive do
+      {:elicited, _message} -> flush_elicited()
+    after
+      0 -> :ok
     end
   end
 

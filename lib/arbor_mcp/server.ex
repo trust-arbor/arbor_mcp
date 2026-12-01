@@ -361,7 +361,8 @@ defmodule Arbor.MCP.Server do
       with the frontmatter's `name` and `description` (default `false`).
       Clients without the extension can then find it. Clients are notified
       when this changes what the resource list shows, including when a later
-      call without the option removes the entry.
+      call without the option removes the entry. The entry is removed with
+      the skill, not with `remove_resource/2`.
   """
   @spec add_skill(server(), Arbor.MCP.Skills.Skill.t(), keyword()) :: :ok | {:error, term()}
   def add_skill(server, %Arbor.MCP.Skills.Skill{} = skill, opts \\ []),
