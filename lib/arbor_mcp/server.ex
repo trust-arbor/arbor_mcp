@@ -353,6 +353,10 @@ defmodule Arbor.MCP.Server do
 
     * `:listed` - include the skill in `skills/list` (default `true`). An
       unlisted skill is still served by URI.
+    * `:list_resource` - also list the skill's `SKILL.md` in `resources/list`,
+      with the frontmatter's `name` and `description` (default `false`).
+      Clients without the extension can then find it, and clients are
+      notified that the resource list changed.
   """
   @spec add_skill(server(), Arbor.MCP.Skills.Skill.t(), keyword()) :: :ok | {:error, term()}
   def add_skill(server, %Arbor.MCP.Skills.Skill{} = skill, opts \\ []),
@@ -368,13 +372,24 @@ defmodule Arbor.MCP.Server do
   """
   @spec add_skills(server(), [Arbor.MCP.Skills.Skill.t()], keyword()) :: :ok | {:error, term()}
   def add_skills(server, skills, opts \\ []) when is_list(skills) do
-    with {:ok, registry} <- registry(server), do: Registry.put_skills(registry, skills, opts)
+    with {:ok, registry} <- registry(server),
+         :ok <- Registry.put_skills(registry, skills, opts) do
+      if Keyword.get(opts, :list_resource, false), do: notify_changed(server, :resource)
+      :ok
+    end
   end
 
   @doc "Removes a skill added with `add_skill/3`, by the URI of its `SKILL.md`."
   @spec remove_skill(server(), String.t()) :: :ok | {:error, :not_found | term()}
   def remove_skill(server, uri) when is_binary(uri) do
-    with {:ok, registry} <- registry(server), do: Registry.delete_skill(registry, uri)
+    with {:ok, registry} <- registry(server) do
+      listed? = match?({:ok, %{skill: true}}, Registry.lookup(registry, :resource, uri))
+
+      with :ok <- Registry.delete_skill(registry, uri) do
+        if listed?, do: notify_changed(server, :resource)
+        :ok
+      end
+    end
   end
 
   defp register(server, kind, definition, fun) do

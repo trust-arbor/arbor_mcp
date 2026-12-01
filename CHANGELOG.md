@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Arbor.MCP.Server.add_skill/3` and `add_skills/3` take `list_resource: true`
+  to also list a skill's `SKILL.md` in `resources/list`, described by its
+  frontmatter, so clients without the Skills extension can find it.
+- The official conformance harness's three Skills server scenarios
+  (`sep-2640-skills-enumeration`, `-manifest`, `-directory`) run in the
+  extension conformance gate and pass with no warnings or skips.
+
 ## [2.0.0-rc.9] — 2026-12-01
 
 ### Added

@@ -169,7 +169,10 @@ page.
   to a token that holds only `mcp:resources:list`. A deployment that wants to
   grant skills separately can require its own scopes for these methods with
   a custom scope mapper.
-- **Resource lists.** Skill files are not added to `resources/list`.
+- **Resource lists.** Skill files are not added to `resources/list` unless
+  asked. `add_skill(server, skill, list_resource: true)` lists the skill's
+  `SKILL.md` there, with the frontmatter's `name` and `description` as the
+  specification recommends, so a client without the extension can find it.
 
 ## Using skills from a client
 
@@ -260,6 +263,12 @@ every file an ArborMCP server serves, and the ArborMCP client verifies every
 file the SDK serves. The results and errors an ArborMCP server sends are also
 validated against the JSON schema the extension publishes.
 
-Other hosts and servers are not tested. The specification is beta, and
-ArborMCP makes no claim about the official conformance suite's Skills
-scenarios.
+The official conformance harness (`@modelcontextprotocol/conformance`
+`0.2.0-alpha.12`) has three Skills scenarios, all for servers:
+`sep-2640-skills-enumeration`, `sep-2640-skills-manifest` and
+`sep-2640-skills-directory`. An ArborMCP server passes all three with no
+warnings or skips, and CI runs them with the other extension scenarios
+(`./scripts/conformance.sh extensions`). That harness version has no Skills
+scenarios for clients.
+
+Other hosts and servers are not tested, and the specification is beta.

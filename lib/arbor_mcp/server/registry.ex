@@ -24,7 +24,8 @@ defmodule Arbor.MCP.Server.Registry do
           optional(:output_schema) => term(),
           optional(:root) => String.t(),
           optional(:files) => [{String.t(), String.t()}],
-          optional(:listed) => boolean()
+          optional(:listed) => boolean(),
+          optional(:skill) => boolean()
         }
 
   @doc false
@@ -133,7 +134,7 @@ defmodule Arbor.MCP.Server.Registry do
            {:ok, contents} <- batch_contents(skills),
            :ok <- check_paths(registry, skills, contents),
            :ok <- check_other_skills(registry, skills, contents) do
-        write_skills(registry, skills, Keyword.get(opts, :listed, true))
+        write_skills(registry, skills, opts)
       end
     end)
   end
@@ -150,6 +151,7 @@ defmodule Arbor.MCP.Server.Registry do
           :ets.delete(registry, {:skill, uri})
           :ets.insert(registry, kept)
           Enum.each(emptied, &:ets.delete(registry, &1))
+          unlist_resource(registry, uri)
           :ok
 
         [] ->
@@ -267,7 +269,8 @@ defmodule Arbor.MCP.Server.Registry do
   # Every row of the update goes in with one insert, so a reader sees all of
   # the skills as they were or all of them as they are now, never a manifest
   # beside another skill's version of a shared file.
-  defp write_skills(registry, skills, listed) do
+  defp write_skills(registry, skills, opts) do
+    resource? = Keyword.get(opts, :list_resource, false)
     replaced = Enum.map(skills, & &1.uri)
 
     previous =
@@ -275,48 +278,8 @@ defmodule Arbor.MCP.Server.Registry do
         {uri, entry}
       end
 
-    entries =
-      for skill <- skills do
-        entry = %{
-          kind: :skill,
-          id: skill.uri,
-          root: skill.root,
-          definition: Arbor.MCP.Skills.entry(skill),
-          files: for({uri, file} <- skill.files, do: {uri, file.mime_type}),
-          listed: listed,
-          # A replaced skill keeps its place in the listing, so a client
-          # paging through it does not see the skill twice.
-          seq:
-            case Map.fetch(previous, skill.uri) do
-              {:ok, %{seq: seq}} -> seq
-              :error -> System.unique_integer([:monotonic])
-            end
-        }
-
-        {{:skill, skill.uri}, entry}
-      end
-
-    files =
-      for skill <- skills, {uri, file} <- skill.files, uniq: true do
-        others =
-          case :ets.lookup(registry, {:skill_file, uri}) do
-            [{_key, %{owners: owners}}] -> owners -- replaced
-            [] -> []
-          end
-
-        owners = for(owner <- skills, is_map_key(owner.files, uri), do: owner.uri) ++ others
-
-        row = %{
-          uri: uri,
-          mime_type: file.mime_type,
-          content: file.content,
-          digest: Arbor.MCP.Skills.digest(file.content),
-          owners: Enum.uniq(owners)
-        }
-
-        {{:skill_file, uri}, row}
-      end
-
+    entries = Enum.map(skills, &skill_row(&1, previous, Keyword.get(opts, :listed, true)))
+    files = file_rows(registry, skills, replaced)
     written = MapSet.new(files, fn {{:skill_file, uri}, _row} -> uri end)
 
     dropped =
@@ -326,10 +289,89 @@ defmodule Arbor.MCP.Server.Registry do
           uniq: true,
           do: file
 
+    resources = if resource?, do: Enum.map(skills, &skill_resource/1), else: []
+
     {kept, emptied} = released(registry, dropped, replaced)
-    :ets.insert(registry, entries ++ files ++ kept)
+    :ets.insert(registry, entries ++ files ++ kept ++ resources)
     Enum.each(emptied, &:ets.delete(registry, &1))
+    unless resource?, do: Enum.each(replaced, &unlist_resource(registry, &1))
     :ok
+  end
+
+  defp skill_row(skill, previous, listed) do
+    entry = %{
+      kind: :skill,
+      id: skill.uri,
+      root: skill.root,
+      definition: Arbor.MCP.Skills.entry(skill),
+      files: for({uri, file} <- skill.files, do: {uri, file.mime_type}),
+      listed: listed,
+      # A replaced skill keeps its place in the listing, so a client paging
+      # through it does not see the skill twice.
+      seq:
+        case Map.fetch(previous, skill.uri) do
+          {:ok, %{seq: seq}} -> seq
+          :error -> System.unique_integer([:monotonic])
+        end
+    }
+
+    {{:skill, skill.uri}, entry}
+  end
+
+  # One row per file URI, owned by every skill of the update that lists it
+  # and by the skills outside the update that already did.
+  defp file_rows(registry, skills, replaced) do
+    for skill <- skills, {uri, file} <- skill.files, uniq: true do
+      others =
+        case :ets.lookup(registry, {:skill_file, uri}) do
+          [{_key, %{owners: owners}}] -> owners -- replaced
+          [] -> []
+        end
+
+      owners = for(owner <- skills, is_map_key(owner.files, uri), do: owner.uri) ++ others
+
+      row = %{
+        uri: uri,
+        mime_type: file.mime_type,
+        content: file.content,
+        digest: Arbor.MCP.Skills.digest(file.content),
+        owners: Enum.uniq(owners)
+      }
+
+      {{:skill_file, uri}, row}
+    end
+  end
+
+  # With :list_resource, a skill's SKILL.md is also an entry of
+  # resources/list, described by its frontmatter as the Skills specification
+  # recommends. Reads never reach the function: dispatch serves a skill's
+  # files from their own rows first.
+  defp skill_resource(skill) do
+    entry = %{
+      kind: :resource,
+      id: skill.uri,
+      definition: %{
+        "uri" => skill.uri,
+        "name" => skill.frontmatter["name"],
+        "description" => skill.frontmatter["description"],
+        "mimeType" => skill.files[skill.uri].mime_type
+      },
+      fun: fn _uri -> {:error, :not_found} end,
+      input_schema: nil,
+      output_schema: nil,
+      seq: System.unique_integer([:monotonic]),
+      skill: true
+    }
+
+    {{:resource, skill.uri}, entry}
+  end
+
+  # Removes only a resource entry a skill listed, not one added by hand.
+  defp unlist_resource(registry, uri) do
+    case :ets.lookup(registry, {:resource, uri}) do
+      [{key, %{skill: true}}] -> :ets.delete(registry, key)
+      _other -> true
+    end
   end
 
   # The file rows that lose `owners`: those another skill still owns, with

@@ -335,6 +335,49 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
                Client.read_resource_directory(client, "skill://code-review")
     end
 
+    test "can list a skill's SKILL.md as a resource, described by its frontmatter" do
+      {:ok, server} = Server.start_link(transport: :test, handler: Plain)
+      :ok = Server.add_skill(server, review(), list_resource: true)
+      :ok = Server.add_skill(server, refunds())
+      client = connect(server)
+      uri = "skill://code-review/SKILL.md"
+
+      assert {:ok, %{"resources" => [resource]}} = Client.list_resources(client, format: :map)
+
+      assert resource == %{
+               "uri" => uri,
+               "name" => "code-review",
+               "description" => "Review code using the team's checklist.",
+               "mimeType" => "text/markdown"
+             }
+
+      # The read still comes from the skill's own bytes.
+      {:ok, %{skill: skill}} = Client.get_skill(client, uri)
+      assert {:ok, @review} = Client.read_skill_file(client, skill, uri)
+
+      # Adding it again without the option, or removing it, unlists it.
+      :ok = Server.add_skill(server, review())
+      assert {:ok, %{"resources" => []}} = Client.list_resources(client, format: :map)
+
+      :ok = Server.add_skill(server, review(), list_resource: true)
+      assert {:ok, %{"resources" => [_listed]}} = Client.list_resources(client, format: :map)
+      :ok = Server.remove_skill(server, uri)
+      assert {:ok, %{"resources" => []}} = Client.list_resources(client, format: :map)
+    end
+
+    test "a resource added by hand at a skill's URI survives the skill's removal" do
+      {:ok, server} = Server.start_link(transport: :test, handler: Plain)
+      uri = "skill://code-review/SKILL.md"
+      :ok = Server.add_resource(server, %{uri: uri, name: "mine"}, fn _uri -> "mine" end)
+      :ok = Server.add_skill(server, review())
+      client = connect(server)
+
+      :ok = Server.remove_skill(server, uri)
+
+      assert {:ok, %{"resources" => [%{"name" => "mine"}]}} =
+               Client.list_resources(client, format: :map)
+    end
+
     test "refuses a skill without files" do
       {:ok, server} = Server.start_link(transport: :test, handler: Plain)
       skill = review()
