@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Arbor.MCP.Server.add_skill/3` and `add_skills/3` take `list_resource: true`
   to also list a skill's `SKILL.md` in `resources/list`, described by its
   frontmatter, so clients without the Skills extension can find it.
+- `Arbor.MCP.Client.read_skill_file/4` uses the client's response cache again,
+  as `read_resource/3` does. In 2.0.0-rc.9 it always fetched from the server.
+  A cacheable copy that fails verification is fetched once more before the
+  failure is returned. A server that asks for input during a Skills request
+  is still refused without running the client's handlers.
 - The official conformance harness's three Skills server scenarios
   (`sep-2640-skills-enumeration`, `-manifest`, `-directory`) run in the
   extension conformance gate and pass with no warnings or skips.

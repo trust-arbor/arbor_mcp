@@ -190,9 +190,9 @@ Each skill is an `Arbor.MCP.Skills.Skill` with its `:uri`, `:frontmatter` and
 `:resources`, the complete manifest. The four client functions send nothing
 to a server that did not declare the extension, and return
 `{:error, :skills_not_supported}`. JSON-RPC and transport errors come back as
-`Arbor.MCP.Error` structs. These requests never use the client's response
-cache, and a server that answers one by asking for input (elicitation,
-sampling or roots) is refused, not answered.
+`Arbor.MCP.Error` structs. A server that answers one of these requests by
+asking for input (elicitation, sampling or roots) is refused, not answered,
+and the client's handlers are not run.
 
 - `Arbor.MCP.Client.list_skills/2` returns one page. Entries the specification
   forbids loading, such as one with no `resources`, come back under `:invalid`
@@ -203,9 +203,10 @@ sampling or roots) is refused, not answered.
   and for the `SKILL.md` the frontmatter equals the entry's. A file the
   manifest does not list is refused without a request. For a dynamic skill,
   which has no manifest, only the URI's place inside the skill's directory
-  and the `SKILL.md` frontmatter are checked. The file always comes from the
-  server, not the response cache; a host caches verified content itself, by
-  digest.
+  and the `SKILL.md` frontmatter are checked. The read uses the client's
+  response cache as any resource read does. A cacheable copy that fails
+  verification may only be stale, so it is fetched once more from the server
+  before the failure is returned.
 - `Arbor.MCP.Client.get_skill/3` also returns the server's `:ttl_ms` and
   `:cache_scope` hints for the entry.
 - `Arbor.MCP.Client.read_resource_directory/3` lists a directory on a server

@@ -88,22 +88,52 @@ defmodule Arbor.MCP.Client.Operations.Skills do
   @doc """
   Reads one file of a skill and verifies it against the skill's manifest.
 
-  A file the skill does not contain is refused without a request. The file is
-  always fetched from the server, never taken from the client's response
-  cache, so a failure describes what the server serves now.
+  A file the skill does not contain is refused without a request. The read
+  may be answered from the client's response cache. A cacheable copy that
+  fails verification may only be stale, so it is fetched once more from the
+  server before the failure is returned.
   """
   @spec read_file(Types.client(), Skill.t(), String.t(), Types.request_opts()) ::
           {:ok, binary()} | {:error, term()}
   def read_file(client, %Skill{} = skill, uri, opts \\ []) when is_binary(uri) do
     with :ok <- require_extension(client),
-         {:ok, listed} <- listed(skill, uri),
-         {:ok, result} <- request(client, "resources/read", RequestParams.uri(listed), opts),
-         {:ok, contents} <- field(result, "contents", &is_list/1),
-         {:ok, content} <- content(contents, listed),
-         :ok <- Skills.verify_file(skill, listed, content) do
-      {:ok, content}
+         {:ok, listed} <- listed(skill, uri) do
+      case fetch_verified(client, skill, listed, opts) do
+        {:stale?, _reason} ->
+          client
+          |> fetch_verified(skill, listed, Keyword.put(opts, :cache_mode, :refresh))
+          |> settle()
+
+        result ->
+          settle(result)
+      end
     end
   end
+
+  # {:ok, content}, {:error, reason}, or {:stale?, reason} when the content
+  # failed verification and could have come from the response cache: the
+  # result carried a time to live, and the caller left the cache in use.
+  defp fetch_verified(client, skill, uri, opts) do
+    with {:ok, result} <- request(client, "resources/read", RequestParams.uri(uri), opts),
+         {:ok, contents} <- field(result, "contents", &is_list/1),
+         {:ok, content} <- content(contents, uri) do
+      case Skills.verify_file(skill, uri, content) do
+        :ok ->
+          {:ok, content}
+
+        {:error, reason} ->
+          if cacheable?(result, opts), do: {:stale?, reason}, else: {:error, reason}
+      end
+    end
+  end
+
+  defp cacheable?(result, opts) do
+    ttl = result["ttlMs"]
+    Keyword.get(opts, :cache_mode, :use) == :use and is_integer(ttl) and ttl > 0
+  end
+
+  defp settle({:stale?, reason}), do: {:error, reason}
+  defp settle(result), do: result
 
   defp listed(skill, uri) do
     case Skills.manifest_uri(skill, uri) do
@@ -151,17 +181,13 @@ defmodule Arbor.MCP.Client.Operations.Skills do
 
   # Results come back as maps, and errors as the structs every other client
   # operation returns. The extension's results are always complete: a server
-  # that asks for input instead is refused, not answered. Asking for manual
-  # rounds is what keeps the client from running its elicitation, sampling
-  # or roots handlers for a skill server; it also bypasses the response
-  # cache, which a verified read should not be served from.
+  # that asks for input instead is refused, so the client's elicitation,
+  # sampling and roots handlers are never run for a skill server.
   defp request(client, method, params, opts) do
     opts =
       opts
       |> Keyword.drop([:input_responses, :request_state])
-      |> Keyword.merge(format: :map, mrtr: :manual)
-
-    params = with_progress_token(params, opts)
+      |> Keyword.merge(format: :map, mrtr: :refuse)
 
     case ClientRequest.make_request(client, method, params, opts, 10_000) do
       {:ok, %{"resultType" => type} = result} when type != "complete" -> invalid(result)
@@ -170,24 +196,6 @@ defmodule Arbor.MCP.Client.Operations.Skills do
       {:ok, other} -> invalid(other)
       {:input_required, _round} -> {:error, {:invalid_result, :input_required}}
       {:error, reason} -> {:error, error(reason)}
-    end
-  end
-
-  # A manual round wants the caller's own progress token, to keep it stable
-  # across continuations. These requests never continue, so one is made up.
-  defp with_progress_token(params, opts) do
-    if not is_nil(Keyword.get(opts, :progress_to)) or
-         Keyword.get(opts, :reset_timeout_on_progress) == true do
-      token = "skills-#{System.unique_integer([:positive])}"
-
-      Map.update(
-        params,
-        "_meta",
-        %{"progressToken" => token},
-        &Map.put_new(&1, "progressToken", token)
-      )
-    else
-      params
     end
   end
 
@@ -205,7 +213,11 @@ defmodule Arbor.MCP.Client.Operations.Skills do
     })
   end
 
-  # A result the client itself refused, such as one without its cache hints.
+  # A result the client itself refused: one without its cache hints, or one
+  # that asked for input.
+  defp error(%{type: :protocol_error, reason: :input_required_refused}),
+    do: {:invalid_result, :input_required}
+
   defp error(%{type: :protocol_error, reason: reason} = error) when not is_struct(error),
     do: {:invalid_result, reason}
 

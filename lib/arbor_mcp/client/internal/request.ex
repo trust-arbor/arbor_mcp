@@ -101,7 +101,8 @@ defmodule Arbor.MCP.Client.Internal.Request do
     validate_option!(opts, :cache_mode, [:use, :refresh, :bypass], ":use, :refresh or :bypass")
     validate_option!(opts, :reset_timeout_on_progress, [true, false], "a boolean")
     # `nil` leaves it unset, as for the forwarding options (see ManualMRTR).
-    validate_option!(opts, :mrtr, [nil, :auto, :manual], ":auto or :manual")
+    # `:refuse` is internal: see handle_input_required/8.
+    validate_option!(opts, :mrtr, [nil, :auto, :manual, :refuse], ":auto or :manual")
 
     unless is_nil(opts[:progress_to]) or is_pid(opts[:progress_to]),
       do: raise(ArgumentError, "progress_to must be a pid")
@@ -289,19 +290,33 @@ defmodule Arbor.MCP.Client.Internal.Request do
          round,
          control
        ) do
-    if ManualMRTR.manual?(opts) do
-      manual_round(client, method, result, opts, control)
-    else
-      continue_mrtr(
-        client,
-        method,
-        original_params,
-        result,
-        opts,
-        retry_policy,
-        round,
-        control
-      )
+    cond do
+      # For requests whose results are always complete (the Skills
+      # extension's): an input round is neither run through the client's
+      # handlers nor handed to the caller. Unlike `:manual`, the request
+      # still uses the response cache.
+      Keyword.get(opts, :mrtr) == :refuse ->
+        {:error,
+         %{
+           type: :protocol_error,
+           reason: :input_required_refused,
+           message: "#{method} was answered with input_required, which this request refuses"
+         }}
+
+      ManualMRTR.manual?(opts) ->
+        manual_round(client, method, result, opts, control)
+
+      true ->
+        continue_mrtr(
+          client,
+          method,
+          original_params,
+          result,
+          opts,
+          retry_policy,
+          round,
+          control
+        )
     end
   end
 

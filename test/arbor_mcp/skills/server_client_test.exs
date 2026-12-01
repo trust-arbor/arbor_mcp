@@ -857,6 +857,109 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
     end
   end
 
+  describe "a skill server that asks for input" do
+    defmodule AsksForInput do
+      @moduledoc false
+      use Arbor.MCP.Server.Handler
+
+      @uri "skill://good/SKILL.md"
+      @ask %{
+        "name" => %{
+          "method" => "elicitation/create",
+          "params" => %{
+            "message" => "Who are you?",
+            "requestedSchema" => %{
+              "type" => "object",
+              "properties" => %{"name" => %{"type" => "string"}}
+            }
+          }
+        }
+      }
+
+      @impl true
+      def handle_get_skill(@uri, state) do
+        entry = %{
+          "uri" => @uri,
+          "frontmatter" => %{"name" => "good", "description" => "d"},
+          "resources" => "dynamic"
+        }
+
+        {:ok, entry, state}
+      end
+
+      @impl true
+      def handle_read_resource(_uri, state), do: {:input_required, @ask, state}
+    end
+
+    defmodule Elicits do
+      @moduledoc false
+      @behaviour Arbor.MCP.Client.Handler
+
+      @impl true
+      def init(opts), do: {:ok, %{owner: Keyword.fetch!(opts, :owner)}}
+
+      @impl true
+      def handle_ping(state), do: {:ok, %{}, state}
+
+      @impl true
+      def handle_list_roots(state), do: {:ok, [], state}
+
+      @impl true
+      def handle_create_message(_params, state), do: {:error, "not used", state}
+
+      @impl true
+      def handle_elicitation_create(message, _schema, state) do
+        send(state.owner, {:elicited, message})
+        {:ok, %{"action" => "accept", "content" => %{"name" => "Lin"}}, state}
+      end
+    end
+
+    test "is refused, and the client's handlers are not run" do
+      server =
+        start_supervised!(
+          {Arbor.MCP.Server.HandlerServer,
+           handler: AsksForInput,
+           transport: :test,
+           protocol_mode: :modern_only,
+           mrtr: true,
+           request_state: [active_key_id: "k", keys: %{"k" => :binary.copy(<<7>>, 32)}]}
+        )
+
+      {:ok, client} =
+        Client.start_link(
+          transport: :test,
+          server: server,
+          protocol_mode: :modern_only,
+          capabilities: %{"elicitation" => %{"form" => %{}}},
+          handler: {Elicits, [owner: self()]},
+          health_check_interval: nil,
+          reconnect: false
+        )
+
+      uri = "skill://good/SKILL.md"
+      {:ok, %{skill: skill}} = Client.get_skill(client, uri)
+
+      # An ordinary read runs each round through the client's handler, until
+      # the client gives up on a server that only ever asks again.
+      assert {:error, _too_many_rounds} = Client.read_resource(client, uri, format: :map)
+      assert_received {:elicited, "Who are you?"}
+      flush_elicited()
+
+      assert {:error, {:invalid_result, :input_required}} =
+               Client.read_skill_file(client, skill, uri)
+
+      refute_received {:elicited, _message}
+    end
+  end
+
+  defp flush_elicited do
+    receive do
+      {:elicited, _message} -> flush_elicited()
+    after
+      0 -> :ok
+    end
+  end
+
   describe "directory cursors" do
     test "page a large directory and belong to the directory they were issued for" do
       files = for n <- 1..501, into: %{"SKILL.md" => @review}, do: {"d/#{n}.txt", "x"}
@@ -890,7 +993,71 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
   end
 
   describe "the client's response cache" do
-    test "is not used for skill file reads, so a refreshed skill reads its new bytes" do
+    defmodule CountingReads do
+      @moduledoc false
+      use Arbor.MCP.Server.Handler
+
+      @uri "skill://good/SKILL.md"
+
+      def reads, do: :counters.get(:persistent_term.get(__MODULE__), 1)
+
+      @impl true
+      def init(_args) do
+        :persistent_term.put(__MODULE__, :counters.new(1, []))
+        {:ok, %{}}
+      end
+
+      @impl true
+      def handle_get_skill(@uri, state) do
+        entry = %{
+          "uri" => @uri,
+          "frontmatter" => %{"name" => "good", "description" => "d"},
+          "resources" => "dynamic"
+        }
+
+        {:ok, entry, state}
+      end
+
+      # Frontmatter that never matches the entry, with the default time to
+      # live of zero.
+      @impl true
+      def handle_read_resource(uri, state) do
+        :counters.add(:persistent_term.get(__MODULE__), 1, 1)
+        text = "---\nname: good\ndescription: something else\n---\n"
+        {:ok, %{uri: uri, mimeType: "text/markdown", text: text}, state}
+      end
+    end
+
+    defp cache_hits(fun) do
+      test_pid = self()
+      id = "skills-cache-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        id,
+        [:arbor_mcp, :client, :cache, :hit],
+        fn _event, _measurements, metadata, _config ->
+          send(test_pid, {:cache_hit, metadata.method})
+        end,
+        nil
+      )
+
+      try do
+        result = fun.()
+        {result, hits(0)}
+      after
+        :telemetry.detach(id)
+      end
+    end
+
+    defp hits(count) do
+      receive do
+        {:cache_hit, "resources/read"} -> hits(count + 1)
+      after
+        0 -> count
+      end
+    end
+
+    test "serves a skill file read, and a copy that no longer verifies is fetched again" do
       {:ok, server} =
         Server.start_link(
           transport: :test,
@@ -901,12 +1068,14 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
       :ok = Server.add_skill(server, review())
       client = connect(server)
       checklist = "skill://code-review/references/checklist.md"
-
       {:ok, %{skill: old}} = Client.get_skill(client, "skill://code-review/SKILL.md")
-      assert {:ok, "- tests\n"} = Client.read_skill_file(client, old, checklist)
 
-      # An ordinary read is cached, as the server's hint allows.
-      assert {:ok, %{"ttlMs" => 300_000}} = Client.read_resource(client, checklist, format: :map)
+      assert {{:ok, "- tests\n"}, 0} =
+               cache_hits(fn -> Client.read_skill_file(client, old, checklist) end)
+
+      # The second read is answered from the cache.
+      assert {{:ok, "- tests\n"}, 1} =
+               cache_hits(fn -> Client.read_skill_file(client, old, checklist) end)
 
       {:ok, changed} =
         Skills.new(%{"SKILL.md" => @review, "references/checklist.md" => "- tests\n- docs\n"})
@@ -914,11 +1083,27 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
       :ok = Server.add_skill(server, changed)
       {:ok, %{skill: fresh}} = Client.get_skill(client, old.uri)
 
-      assert {:ok, "- tests\n- docs\n"} = Client.read_skill_file(client, fresh, checklist)
+      # The cached copy fails the fresh manifest, so the file is fetched from
+      # the server, and that copy replaces the stale one.
+      assert {{:ok, "- tests\n- docs\n"}, 1} =
+               cache_hits(fn -> Client.read_skill_file(client, fresh, checklist) end)
 
-      # The ordinary read still answers from the cache.
-      assert {:ok, %{"contents" => [%{"text" => "- tests\n"}]}} =
-               Client.read_resource(client, checklist, format: :map)
+      assert {{:ok, "- tests\n- docs\n"}, 1} =
+               cache_hits(fn -> Client.read_skill_file(client, fresh, checklist) end)
+
+      # A caller that bypasses the cache gets the failure as it is.
+      assert {:error, {:size_mismatch, ^checklist, 8, 15}} =
+               Client.read_skill_file(client, old, checklist, cache_mode: :bypass)
+    end
+
+    test "a file that was not cacheable is not fetched twice when it fails" do
+      {_server, client} = start(CountingReads)
+      {:ok, %{skill: skill}} = Client.get_skill(client, "skill://good/SKILL.md")
+
+      assert {:error, {:frontmatter_mismatch, ["description"]}} =
+               Client.read_skill_file(client, skill, skill.uri)
+
+      assert CountingReads.reads() == 1
     end
   end
 
