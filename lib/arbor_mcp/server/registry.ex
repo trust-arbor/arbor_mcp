@@ -323,7 +323,9 @@ defmodule Arbor.MCP.Server.Registry do
         {uri, entry}
       end
 
-    entries = Enum.map(skills, &skill_row(&1, previous, Keyword.get(opts, :listed, true)))
+    # Unset or nil is the default: listed.
+    listed? = Keyword.get(opts, :listed, true) != false
+    entries = Enum.map(skills, &skill_row(&1, previous, listed?))
     files = file_rows(registry, skills, replaced)
     written = MapSet.new(files, fn {{:skill_file, uri}, _row} -> uri end)
 

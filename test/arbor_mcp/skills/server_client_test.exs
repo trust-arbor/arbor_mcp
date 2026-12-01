@@ -420,8 +420,11 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
       assert names.() == ["code-review", "notes"]
 
       # An option passed through unset is the default.
-      :ok = Server.add_skill(server, review(), list_resource: nil)
+      :ok = Server.add_skill(server, review(), list_resource: nil, listed: nil)
       assert names.() == ["notes"]
+
+      assert {:ok, %{skills: [%Skill{uri: "skill://code-review/SKILL.md"}]}} =
+               Client.list_skills(client)
     end
 
     test "clients are told when a skill's listing as a resource changes" do
