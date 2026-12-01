@@ -138,8 +138,8 @@ failing when its output queue fills.
 
 ArborMCP `2.0.0-rc.9` replaces `2.0.0-rc.8`. It adds the MCP Skills extension
 (`io.modelcontextprotocol/skills`, beta) for servers and clients: a server
-publishes Agent Skills directories with `Arbor.MCP.Server.add_skill/3`, and a
-client lists them and reads their files verified against each skill's
+loads Agent Skills directories with `Arbor.MCP.Skills.load/2` and publishes
+them with `Arbor.MCP.Server.add_skill/3`, and a client lists them and reads their files verified against each skill's
 manifest. Nothing else changes, and its ArborRPC requirement is unchanged. The
 embedding Host still owns approval and loading a skill into a model's context;
 see the [Skills guide](../MCP_SKILLS.md). Reading `SKILL.md` frontmatter needs

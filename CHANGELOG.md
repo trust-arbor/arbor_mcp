@@ -25,7 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `Arbor.MCP.Client.list_skills/2`, `get_skill/3` and
     `read_resource_directory/3`, and `read_skill_file/4`, which returns a file
     only if it is in the skill's manifest and matches its size and digest
-    and, for `SKILL.md`, the published frontmatter.
+    and, for `SKILL.md`, the published frontmatter. A `"dynamic"` skill has
+    no manifest: its files are checked only for sitting inside the skill's
+    directory and, for `SKILL.md`, for the frontmatter.
   - `SKILL.md` frontmatter is read strictly, since it comes from a server the
     host may not trust: YAML 1.2 core schema, at most 64 KiB, string keys
     only, no repeated keys, no anchors or aliases.
