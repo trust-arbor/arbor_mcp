@@ -174,7 +174,9 @@ defmodule Arbor.MCP.Skills do
   Loads every skill under `directory`: each directory that contains a
   `SKILL.md`, at any depth.
 
-  A skill's URI path is its path below `directory`, after any `:prefix`. A
+  A skill's URI path is its path below `directory`, after any `:prefix`.
+  When `directory` is itself a skill, the skills nested in it also carry its
+  name, so they sit below it as its manifest lists them. A
   skill nested in another is returned as its own skill, and its files are
   also part of the enclosing skill. Takes the options of `load/2` except
   `:root_uri`. Skills are returned in URI order.

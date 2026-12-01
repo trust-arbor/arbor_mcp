@@ -922,14 +922,16 @@ defmodule Arbor.MCP.Client do
 
   ## Options
 
-  `:cursor` and `:timeout`. The Skills functions return results as described
+  `:cursor`, `:timeout`, `:progress_to` and `:reset_timeout_on_progress`. The
+  Skills functions return results as described
   here; `:format` does not apply. A JSON-RPC or transport error is an
   `Arbor.MCP.Error` struct, and other errors are the atoms and tuples named
   here, or `:timeout` and `:not_connected` as for other client calls.
 
   These requests never use the client's response cache, and a server that
-  answers one by asking for input (elicitation, sampling or roots) gets an
-  error back, not an answer: the client's handlers are not called.
+  answers one by asking for input (elicitation, sampling or roots) is not
+  answered: the client's handlers are not called and the caller gets an
+  error.
   """
   @spec list_skills(t(), keyword()) ::
           {:ok, SkillOperations.listing()} | {:error, term()}

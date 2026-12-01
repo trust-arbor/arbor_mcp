@@ -67,7 +67,8 @@ skills nested in other skills:
 A skill's URI is `skill://<prefix>/<name>/SKILL.md`. The last path segment
 before `SKILL.md` is always the `name` in the frontmatter, which must also be
 the directory's name. `:prefix` adds segments before it, and `load_all/2` uses
-each skill's path below the directory it was given. To serve under another
+each skill's path below the directory it was given (and, when that directory
+is itself a skill, its name too, so nested skills sit below it). To serve under another
 scheme, pass `:root_uri`, such as
 `root_uri: "github://acme/repo/skills/code-review"`.
 

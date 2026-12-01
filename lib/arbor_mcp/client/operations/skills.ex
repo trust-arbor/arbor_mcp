@@ -10,7 +10,7 @@ defmodule Arbor.MCP.Client.Operations.Skills do
   alias Arbor.MCP.Client.Internal.Request, as: ClientRequest
   alias Arbor.MCP.Client.Types
   alias Arbor.MCP.Error
-  alias Arbor.MCP.Internal.RequestParams
+  alias Arbor.MCP.Internal.{RequestParams, VersionRegistry}
   alias Arbor.MCP.Skills
   alias Arbor.MCP.Skills.{Extension, Skill}
 
@@ -165,6 +165,7 @@ defmodule Arbor.MCP.Client.Operations.Skills do
 
     case ClientRequest.make_request(client, method, params, opts, 10_000) do
       {:ok, %{"resultType" => type} = result} when type != "complete" -> invalid(result)
+      {:ok, %{resultType: type} = result} when type != "complete" -> invalid(result)
       {:ok, %{} = result} -> {:ok, result}
       {:ok, other} -> invalid(other)
       {:input_required, _round} -> {:error, {:invalid_result, :input_required}}
@@ -175,7 +176,8 @@ defmodule Arbor.MCP.Client.Operations.Skills do
   # A manual round wants the caller's own progress token, to keep it stable
   # across continuations. These requests never continue, so one is made up.
   defp with_progress_token(params, opts) do
-    if Keyword.has_key?(opts, :progress_to) or Keyword.get(opts, :reset_timeout_on_progress) do
+    if not is_nil(Keyword.get(opts, :progress_to)) or
+         Keyword.get(opts, :reset_timeout_on_progress) == true do
       token = "skills-#{System.unique_integer([:positive])}"
 
       Map.update(
@@ -209,19 +211,24 @@ defmodule Arbor.MCP.Client.Operations.Skills do
 
   defp error(reason), do: reason
 
+  # The extension exists only from MCP 2026-07-28, whatever an earlier
+  # revision's server puts in its capabilities.
   defp require_extension(client) do
-    with {:ok, capabilities} <- Arbor.MCP.Client.server_capabilities(client) do
-      if Extension.declared?(capabilities), do: :ok, else: {:error, :skills_not_supported}
+    with {:ok, capabilities} <- Arbor.MCP.Client.server_capabilities(client),
+         {:ok, version} <- Arbor.MCP.Client.negotiated_version(client) do
+      if Extension.declared?(capabilities) and is_binary(version) and
+           VersionRegistry.modern?(version),
+         do: :ok,
+         else: {:error, :skills_not_supported}
     end
   end
 
   defp require_directory_read(client) do
-    with {:ok, capabilities} <- Arbor.MCP.Client.server_capabilities(client) do
-      cond do
-        Extension.directory_read?(capabilities) -> :ok
-        Extension.declared?(capabilities) -> {:error, :directory_read_not_supported}
-        true -> {:error, :skills_not_supported}
-      end
+    with :ok <- require_extension(client),
+         {:ok, capabilities} <- Arbor.MCP.Client.server_capabilities(client) do
+      if Extension.directory_read?(capabilities),
+        do: :ok,
+        else: {:error, :directory_read_not_supported}
     end
   end
 end

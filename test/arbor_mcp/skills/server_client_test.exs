@@ -808,6 +808,9 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
 
       assert {:ok, @review} =
                Client.read_skill_file(client, skill, skill.uri, reset_timeout_on_progress: true)
+
+      # An option passed through unset stays unset.
+      assert {:ok, @review} = Client.read_skill_file(client, skill, skill.uri, progress_to: nil)
     end
   end
 
