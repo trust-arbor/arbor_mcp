@@ -23,6 +23,7 @@ defmodule Arbor.MCP.Server.Registry do
           optional(:input_schema) => term(),
           optional(:output_schema) => term(),
           optional(:root) => String.t(),
+          optional(:files) => [{String.t(), String.t()}],
           optional(:listed) => boolean()
         }
 
@@ -113,55 +114,172 @@ defmodule Arbor.MCP.Server.Registry do
   def any?(registry, kind),
     do: :ets.match_object(registry, {{kind, :_}, :_}, 1) != :"$end_of_table"
 
-  # Skills (io.modelcontextprotocol/skills). A skill's entry and each of its
-  # files are separate rows, so listing skills never copies file contents out
-  # of the table.
+  # Skills (io.modelcontextprotocol/skills).
+  #
+  # A skill's entry is one row, {:skill, SKILL.md URI}, and each file is one
+  # row, {:skill_file, file URI}, so listing skills never copies file
+  # contents out of the table and a file URI has exactly one content. Skills
+  # can share a file (a nested skill's files also belong to the enclosing
+  # skill), so a file row records which skills own it. Writers take a lock:
+  # two concurrent updates would otherwise each delete the other's files.
 
   @doc false
-  @spec put_skill(:ets.tid(), Arbor.MCP.Skills.Skill.t(), keyword()) :: :ok | {:error, term()}
-  def put_skill(registry, %Arbor.MCP.Skills.Skill{resources: resources} = skill, opts)
-      when is_list(resources) and map_size(skill.files) == length(resources) do
+  @spec put_skills(:ets.tid(), [Arbor.MCP.Skills.Skill.t()], keyword()) ::
+          :ok | {:error, term()}
+  def put_skills(registry, skills, opts) when is_list(skills) do
+    locked(registry, fn ->
+      with :ok <- each(skills, &check_skill/1),
+           {:ok, contents} <- batch_contents(skills),
+           :ok <- check_other_skills(registry, skills, contents) do
+        Enum.each(skills, &write_skill(registry, &1, Keyword.get(opts, :listed, true)))
+      end
+    end)
+  end
+
+  @doc false
+  @spec delete_skill(:ets.tid(), String.t()) :: :ok | {:error, :not_found}
+  def delete_skill(registry, uri) do
+    locked(registry, fn ->
+      case :ets.take(registry, {:skill, uri}) do
+        [{_key, entry}] ->
+          Enum.each(entry.files, fn {file, _mime} -> disown(registry, file, uri) end)
+
+        [] ->
+          {:error, :not_found}
+      end
+    end)
+  end
+
+  defp locked(registry, fun) do
+    :global.trans({{__MODULE__, registry}, self()}, fun, [node()])
+  end
+
+  defp each(items, fun) do
+    Enum.reduce_while(items, :ok, fn item, :ok ->
+      case fun.(item) do
+        :ok -> {:cont, :ok}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  # The manifest must describe exactly the files held, byte for byte: it is
+  # what clients verify against.
+  defp check_skill(%Arbor.MCP.Skills.Skill{resources: resources, files: files} = skill)
+       when is_list(resources) and is_map(files) do
+    described = Map.new(resources, &{&1.uri, {&1.digest, &1.size}})
+
+    held =
+      Map.new(files, fn {uri, file} ->
+        {uri, {Arbor.MCP.Skills.digest(file.content), byte_size(file.content)}}
+      end)
+
+    if described == held and is_map_key(held, skill.uri) and map_size(held) == length(resources),
+      do: :ok,
+      else: {:error, {:invalid_definition, :skill}}
+  rescue
+    _error -> {:error, {:invalid_definition, :skill}}
+  end
+
+  defp check_skill(_skill), do: {:error, {:invalid_definition, :skill}}
+
+  # One content per file URI across the skills being added together.
+  defp batch_contents(skills) do
+    skills
+    |> Enum.flat_map(& &1.resources)
+    |> Enum.reduce_while({:ok, %{}}, fn %{uri: uri, digest: digest}, {:ok, acc} ->
+      case acc do
+        %{^uri => other} when other != digest -> {:halt, {:error, {:uri_conflict, uri}}}
+        _unseen_or_same -> {:cont, {:ok, Map.put(acc, uri, digest)}}
+      end
+    end)
+  end
+
+  # A file shared with a skill that is not being replaced must keep the
+  # content that skill's manifest publishes.
+  defp check_other_skills(registry, skills, contents) do
+    replaced = MapSet.new(skills, & &1.uri)
+
+    contents
+    |> Map.keys()
+    |> each(fn uri ->
+      case :ets.lookup(registry, {:skill_file, uri}) do
+        [{_key, %{digest: digest, owners: owners}}] ->
+          if digest == contents[uri] or Enum.all?(owners, &MapSet.member?(replaced, &1)),
+            do: :ok,
+            else: {:error, {:uri_conflict, uri}}
+
+        [] ->
+          :ok
+      end
+    end)
+  end
+
+  defp write_skill(registry, skill, listed) do
+    previous =
+      case :ets.lookup(registry, {:skill, skill.uri}) do
+        [{_key, entry}] -> entry
+        [] -> nil
+      end
+
     entry = %{
       kind: :skill,
       id: skill.uri,
       root: skill.root,
       definition: Arbor.MCP.Skills.entry(skill),
-      listed: Keyword.get(opts, :listed, true),
-      seq: System.unique_integer([:monotonic])
+      files: for({uri, file} <- skill.files, do: {uri, file.mime_type}),
+      listed: listed,
+      # A replaced skill keeps its place in the listing, so a client paging
+      # through it does not see the skill twice.
+      seq: if(previous, do: previous.seq, else: System.unique_integer([:monotonic]))
     }
 
     files =
-      for {uri, file} <- skill.files,
-          do: {{:skill_file, skill.uri, uri}, Map.take(file, [:uri, :mime_type, :content])}
+      for {uri, file} <- skill.files do
+        owners =
+          case :ets.lookup(registry, {:skill_file, uri}) do
+            [{_key, %{owners: owners}}] -> Enum.uniq([skill.uri | owners])
+            [] -> [skill.uri]
+          end
 
-    stale =
-      for [uri] <- :ets.match(registry, {{:skill_file, skill.uri, :"$1"}, :_}),
-          not is_map_key(skill.files, uri),
-          do: uri
+        row = %{
+          uri: uri,
+          mime_type: file.mime_type,
+          content: file.content,
+          digest: file.digest,
+          owners: owners
+        }
+
+        {{:skill_file, uri}, row}
+      end
 
     :ets.insert(registry, [{{:skill, skill.uri}, entry} | files])
-    Enum.each(stale, &:ets.delete(registry, {:skill_file, skill.uri, &1}))
+
+    if previous do
+      for {uri, _mime} <- previous.files, not is_map_key(skill.files, uri) do
+        disown(registry, uri, skill.uri)
+      end
+    end
+
     :ok
   end
 
-  def put_skill(_registry, _skill, _opts), do: {:error, {:invalid_definition, :skill}}
-
-  @doc false
-  @spec delete_skill(:ets.tid(), String.t()) :: :ok | {:error, :not_found}
-  def delete_skill(registry, uri) do
-    case :ets.take(registry, {:skill, uri}) do
-      [_entry] ->
-        :ets.match_delete(registry, {{:skill_file, uri, :_}, :_})
-        :ok
+  defp disown(registry, file, skill_uri) do
+    case :ets.lookup(registry, {:skill_file, file}) do
+      [{key, %{owners: owners} = row}] ->
+        case List.delete(owners, skill_uri) do
+          [] -> :ets.delete(registry, key)
+          rest -> :ets.insert(registry, {key, %{row | owners: rest}})
+        end
 
       [] ->
-        {:error, :not_found}
+        true
     end
   end
 
   @doc false
-  # One page of listed skills in the order they were added, and the cursor
-  # for the next page.
+  # One page of listed skills in the order they were first added, and the
+  # position of the last one when more follow.
   @spec skills_page(:ets.tid() | nil, integer() | nil, pos_integer()) ::
           {[map()], integer() | nil}
   def skills_page(nil, _after_seq, _limit), do: {[], nil}
@@ -183,9 +301,9 @@ defmodule Arbor.MCP.Server.Registry do
   def skill_file(nil, _uri), do: :error
 
   def skill_file(registry, uri) when is_binary(uri) do
-    case :ets.match_object(registry, {{:skill_file, :_, uri}, :_}, 1) do
-      {[{_key, file}], _continuation} -> {:ok, file}
-      _none -> :error
+    case :ets.lookup(registry, {:skill_file, uri}) do
+      [{_key, file}] -> {:ok, file}
+      [] -> :error
     end
   end
 
@@ -193,28 +311,47 @@ defmodule Arbor.MCP.Server.Registry do
 
   @doc false
   # The direct children of a directory at or below a registered skill's root:
-  # {uri, mime_type} for a file, {uri, :directory} for a subdirectory.
+  # {uri, mime_type} for a file, {uri, :directory} for a subdirectory. Only
+  # the skills that contain the directory contribute, so a skill nested
+  # below it shows only as far as an enclosing skill's manifest includes it.
   @spec skill_directory(:ets.tid() | nil, term()) ::
           {:ok, [{String.t(), String.t() | :directory}]} | :not_a_directory | :error
   def skill_directory(nil, _uri), do: :error
 
   def skill_directory(registry, uri) when is_binary(uri) do
-    roots = for entry <- entries(registry, :skill), do: entry.root
-    prefix = uri <> "/"
-
     files =
-      :ets.select(registry, [
-        {{{:skill_file, :_, :"$1"}, %{mime_type: :"$2"}}, [], [{{:"$1", :"$2"}}]}
-      ])
+      for root <- enclosing_roots(uri),
+          {:ok, entry} <- [lookup(registry, :skill, root <> "/SKILL.md")],
+          file <- entry.files,
+          uniq: true,
+          do: file
 
     cond do
-      not Enum.any?(roots, &(uri == &1 or String.starts_with?(uri, &1 <> "/"))) -> :error
+      files == [] -> :error
       Enum.any?(files, fn {file, _mime} -> file == uri end) -> :not_a_directory
-      true -> directory_children(files, prefix)
+      true -> directory_children(files, uri <> "/")
     end
   end
 
   def skill_directory(_registry, _uri), do: :error
+
+  # `uri` and each of its ancestors, down to scheme://first-segment.
+  defp enclosing_roots(uri) do
+    case String.split(uri, "://", parts: 2) do
+      [scheme, path] when path != "" ->
+        segments = String.split(path, "/")
+
+        if "" in segments do
+          []
+        else
+          for count <- length(segments)..1//-1,
+              do: scheme <> "://" <> Enum.join(Enum.take(segments, count), "/")
+        end
+
+      _other ->
+        []
+    end
+  end
 
   defp directory_children(files, prefix) do
     children =

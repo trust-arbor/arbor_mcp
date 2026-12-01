@@ -11,6 +11,7 @@ defmodule Arbor.MCP.Integration.SkillsInteropTest do
   use ExUnit.Case, async: false
 
   alias Arbor.MCP.{Client, HttpPlug, Server, Skills}
+  alias Arbor.MCP.Error.ProtocolError
   alias Arbor.MCP.Skills.Skill
   alias Arbor.MCP.Test.RuntimeHTTPFixture
 
@@ -78,12 +79,16 @@ defmodule Arbor.MCP.Integration.SkillsInteropTest do
 
       assert {:ok, %{skills: theirs, invalid: [], next_cursor: nil}} = Client.list_skills(client)
 
-      assert Enum.sort_by(theirs, & &1.uri) == Enum.map(ours, &%{&1 | files: %{}})
+      # The order of a manifest's files is each implementation's own.
+      comparable = fn skill -> %{skill | files: %{}, resources: Enum.sort(skill.resources)} end
+
+      assert theirs |> Enum.sort_by(& &1.uri) |> Enum.map(comparable) ==
+               Enum.map(ours, comparable)
     end
 
     test "every file the SDK serves verifies against its entry", %{client: client, skills: ours} do
       for %Skill{} = local <- ours do
-        assert {:ok, skill} = Client.get_skill(client, local.uri)
+        assert {:ok, %{skill: skill}} = Client.get_skill(client, local.uri)
 
         for %{uri: uri} <- skill.resources do
           assert {:ok, content} = Client.read_skill_file(client, skill, uri)
@@ -103,10 +108,10 @@ defmodule Arbor.MCP.Integration.SkillsInteropTest do
                {"templates", "inode/directory"}
              ]
 
-      assert {:error, %{"code" => -32602}} =
+      assert {:error, %ProtocolError{code: -32602}} =
                Client.get_skill(client, "skill://missing/SKILL.md")
 
-      assert {:error, %{"code" => -32602}} =
+      assert {:error, %ProtocolError{code: -32602}} =
                Client.read_resource_directory(client, "skill://pdf-processing/SKILL.md")
     end
   end
@@ -117,7 +122,7 @@ defmodule Arbor.MCP.Integration.SkillsInteropTest do
       require_node!(node_path)
 
       runtime = RuntimeHTTPFixture.start(Plain)
-      for skill <- skills, do: :ok = Server.add_skill(runtime, skill)
+      :ok = Server.add_skills(runtime, skills)
 
       listener =
         start_supervised!(
@@ -130,14 +135,31 @@ defmodule Arbor.MCP.Integration.SkillsInteropTest do
 
       {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
 
+      # The client prints one JSON line on stdout. Anything Node writes to
+      # stderr is kept apart from it and shown only on failure.
+      stderr =
+        Path.join(System.tmp_dir!(), "skills-interop-#{System.unique_integer([:positive])}.log")
+
+      on_exit(fn -> File.rm(stderr) end)
+
       {output, exit_code} =
-        System.cmd(node_path, [@ts_client_script, "http://127.0.0.1:#{port}/mcp"],
-          cd: @project_dir,
-          stderr_to_stdout: true
+        System.cmd(
+          "/bin/sh",
+          [
+            "-c",
+            ~s(exec "$0" "$1" "$2" 2>"$3"),
+            node_path,
+            @ts_client_script,
+            "http://127.0.0.1:#{port}/mcp",
+            stderr
+          ],
+          cd: @project_dir
         )
 
-      assert exit_code == 0, "TypeScript Skills client failed: #{output}"
-      results = output |> String.split("\n", trim: true) |> List.last() |> Jason.decode!()
+      assert exit_code == 0,
+             "TypeScript Skills client failed: #{output}\n#{File.read!(stderr)}"
+
+      results = Jason.decode!(output)
 
       assert results["supported"] == true
       assert results["directoryRead"] == true

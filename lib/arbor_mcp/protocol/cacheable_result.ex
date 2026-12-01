@@ -38,6 +38,14 @@ defmodule Arbor.MCP.Protocol.CacheableResult do
   def methods, do: @cacheable_methods
 
   @doc """
+  Returns the methods extensions define whose complete results carry cache
+  hints: the three methods of the Skills extension. They are not part of
+  `methods/0`, which lists the core schema's.
+  """
+  @spec extension_methods() :: [String.t()]
+  def extension_methods, do: @extension_cacheable_methods
+
+  @doc """
   Returns whether a method has a cacheable complete result in MCP 2026-07-28,
   including the methods of the Skills extension.
   """

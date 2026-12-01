@@ -331,10 +331,17 @@ defmodule Arbor.MCP.Server do
   through `resources/directory/read`. The extension's methods exist only in
   MCP 2026-07-28; a legacy client can still read the files as resources.
 
-  The skill's files are kept in memory as loaded, so the digests the server
-  publishes always match what it serves. Add the skill again to publish a
-  change. The extension has no change notification: clients see the new
-  manifest when they next call `skills/list` or `skills/get`.
+  The skill's files are kept in memory as loaded, and a skill whose manifest
+  does not match its files is refused, so the digests the server publishes
+  match what it serves. Add the skill again to publish a change. The
+  extension has no change notification: clients see the new manifest when
+  they next call `skills/list` or `skills/get`.
+
+  A file URI has one content. Skills can share a file, as a nested skill
+  shares its files with the skill around it, but adding a skill that would
+  change a file another skill still publishes returns
+  `{:error, {:uri_conflict, uri}}`. Replace such skills together with
+  `add_skills/3`.
 
   ## Options
 
@@ -342,8 +349,20 @@ defmodule Arbor.MCP.Server do
       unlisted skill is still served by URI.
   """
   @spec add_skill(server(), Arbor.MCP.Skills.Skill.t(), keyword()) :: :ok | {:error, term()}
-  def add_skill(server, %Arbor.MCP.Skills.Skill{} = skill, opts \\ []) do
-    with {:ok, registry} <- registry(server), do: Registry.put_skill(registry, skill, opts)
+  def add_skill(server, %Arbor.MCP.Skills.Skill{} = skill, opts \\ []),
+    do: add_skills(server, [skill], opts)
+
+  @doc """
+  Adds or replaces several skills at once, such as everything
+  `Arbor.MCP.Skills.load_all/2` returned.
+
+  Either all are added or none is. Skills that share files, such as a skill
+  and the skills nested in it, must be replaced together when a shared file
+  changes; see `add_skill/3`, whose options this takes.
+  """
+  @spec add_skills(server(), [Arbor.MCP.Skills.Skill.t()], keyword()) :: :ok | {:error, term()}
+  def add_skills(server, skills, opts \\ []) when is_list(skills) do
+    with {:ok, registry} <- registry(server), do: Registry.put_skills(registry, skills, opts)
   end
 
   @doc "Removes a skill added with `add_skill/3`, by the URI of its `SKILL.md`."

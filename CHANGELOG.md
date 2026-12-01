@@ -14,7 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `Arbor.MCP.Skills.load/2`, `load_all/2` and `new/2` build skills from
     Agent Skills directories or in-memory files, checking the `SKILL.md`
     frontmatter, the naming rules and the 512-file and 16 MiB limits.
-  - `Arbor.MCP.Server.add_skill/3` and `remove_skill/2` serve them:
+  - `Arbor.MCP.Server.add_skill/3`, `add_skills/3` and `remove_skill/2` serve
+    them:
     `skills/list`, `skills/get`, `resources/directory/read`, and each file
     through `resources/read`. The server declares the extension once a skill
     is added. Three optional Handler callbacks (`handle_list_skills/2`,
@@ -24,10 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `read_resource_directory/3`, and `read_skill_file/4`, which returns a file
     only if it is in the skill's manifest and matches its size and digest
     and, for `SKILL.md`, the published frontmatter.
+  - `SKILL.md` frontmatter is read strictly, since it comes from a server the
+    host may not trust: YAML 1.2 core schema, at most 64 KiB, string keys
+    only, no repeated keys, no anchors or aliases.
   - Approval, origin tagging, name-collision handling, permission and
     code-execution gates and cache protection remain the embedding Host's.
   - Parsing `SKILL.md` frontmatter needs the new optional dependency
-    `{:yaml_elixir, "~> 2.12"}`.
+    `{:yamerl, "~> 0.10"}`, which `:yaml_elixir` also brings in.
   - The new methods use the existing `mcp:resources:list` and
     `mcp:resources:get` scopes.
 

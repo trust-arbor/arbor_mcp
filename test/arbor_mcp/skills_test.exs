@@ -112,6 +112,81 @@ defmodule Arbor.MCP.SkillsTest do
     end
   end
 
+  describe "Frontmatter.parse/1 on untrusted input" do
+    defp frontmatter(yaml), do: Frontmatter.parse("---\nname: a\ndescription: b\n#{yaml}\n---\n")
+
+    test "refuses anchors and aliases, which let a small document describe a huge one" do
+      bomb = """
+      a: &a ["x","x","x","x","x","x","x","x","x"]
+      b: &b [*a,*a,*a,*a,*a,*a,*a,*a,*a]
+      c: &c [*b,*b,*b,*b,*b,*b,*b,*b,*b]
+      d: &d [*c,*c,*c,*c,*c,*c,*c,*c,*c]
+      e: [*d,*d,*d,*d,*d,*d,*d,*d,*d]
+      """
+
+      assert {:error, :yaml_alias_not_allowed} = frontmatter(bomb)
+      assert {:error, :yaml_alias_not_allowed} = frontmatter("m: &x 1")
+      # The same characters inside a string are not anchors.
+      assert {:ok, %{"m" => "&x *x"}} = frontmatter(~s(m: "&x *x"))
+    end
+
+    test "refuses a repeated key, at any depth" do
+      assert {:error, {:duplicate_key, ["description"]}} =
+               Frontmatter.parse("---\nname: a\ndescription: b\ndescription: c\n---\n")
+
+      assert {:error, {:duplicate_key, ["metadata", "k"]}} =
+               frontmatter("metadata:\n  k: 1\n  k: 2")
+    end
+
+    test "refuses keys that are not strings" do
+      assert {:error, {:unsupported_key, []}} = frontmatter("1: x")
+      assert {:error, {:unsupported_key, ["metadata"]}} = frontmatter("metadata:\n  ? [a]\n  : b")
+    end
+
+    test "refuses values JSON cannot carry" do
+      assert {:error, {:unsupported_value, ["n"]}} = frontmatter("n: .nan")
+      assert {:error, {:unsupported_value, ["n"]}} = frontmatter("n: .inf")
+    end
+
+    test "reads scalars with the YAML 1.2 core schema" do
+      assert {:ok, parsed} =
+               frontmatter(
+                 ~s(yes: yes\nflag: true\nversion: "1.2"\nratio: 1.5\ncount: 7\nnone: ~)
+               )
+
+      assert %{
+               "yes" => "yes",
+               "flag" => true,
+               "version" => "1.2",
+               "ratio" => 1.5,
+               "count" => 7,
+               "none" => nil
+             } = parsed
+    end
+
+    test "bounds the frontmatter" do
+      big = "pad: " <> String.duplicate("x", 70_000)
+      assert {:error, :frontmatter_too_large} = frontmatter(big)
+    end
+
+    test "refuses invalid UTF-8 anywhere in the file" do
+      assert {:error, :invalid_utf8} =
+               Frontmatter.parse("---\nname: a\ndescription: b\n---\n" <> <<0xFF>>)
+
+      assert {:error, :invalid_utf8} = Frontmatter.parse(<<0xFF, 0xFE>>)
+    end
+
+    test "the opening line is exactly three hyphens" do
+      assert {:error, :missing_frontmatter} =
+               Frontmatter.parse("---\u00A0\nname: a\ndescription: b\n---\n")
+
+      assert {:error, :missing_frontmatter} =
+               Frontmatter.parse("----\nname: a\ndescription: b\n---\n")
+
+      assert {:ok, _frontmatter} = Frontmatter.parse("--- \t\nname: a\ndescription: b\n---\n")
+    end
+  end
+
   describe "Frontmatter.compare/2" do
     test "lists the fields that differ in either direction" do
       left = %{"name" => "a", "description" => "b", "license" => "MIT"}
@@ -249,6 +324,24 @@ defmodule Arbor.MCP.SkillsTest do
       assert Skills.within_limits?(ok)
     end
 
+    test "refuses a directory that is itself a symbolic link", %{tmp_dir: tmp_dir} do
+      real = code_review(Path.join(tmp_dir, "real"))
+      link = Path.join(tmp_dir, "code-review")
+      File.ln_s!(real, link)
+
+      assert {:error, {:symlink, ^link}} = Skills.load(link)
+      assert {:error, {:file_error, _path, :enoent}} = Skills.load(Path.join(tmp_dir, "missing"))
+    end
+
+    test "checks the limits against sizes on disk before reading", %{tmp_dir: tmp_dir} do
+      dir = code_review(tmp_dir)
+      File.write!(Path.join(dir, "huge.bin"), :binary.copy(<<0>>, 16_777_216))
+
+      assert {:error, {:too_large, total}} = Skills.load(dir)
+      assert total > 16_777_216
+      assert {:ok, _skill} = Skills.load(dir, enforce_limits: false)
+    end
+
     test "load!/2 raises with the reason", %{tmp_dir: tmp_dir} do
       assert_raise ArgumentError, ~r/missing_skill_md/, fn ->
         Skills.load!(write_skill(tmp_dir, "empty", %{"notes.md" => "x"}))
@@ -257,6 +350,27 @@ defmodule Arbor.MCP.SkillsTest do
   end
 
   describe "new/2" do
+    test "refuses a path that is both a file and a directory" do
+      assert {:error, {:invalid_path, "refs/a.md"}} =
+               Skills.new(%{"SKILL.md" => @skill_md, "refs" => "x", "refs/a.md" => "y"})
+    end
+
+    test "refuses a root URI with dot segments, a query or control characters" do
+      for root <- [
+            "skill://acme/../code-review",
+            "skill://acme/%2e%2e/code-review",
+            "skill://acme/./code-review",
+            "skill://ac\0me/code-review",
+            "skill://acme//code-review",
+            "skill://acme/x?y/code-review",
+            "skill:/code-review"
+          ] do
+        assert {:error, {:invalid_root_uri, ^root}} =
+                 Skills.new(%{"SKILL.md" => @skill_md}, root_uri: root),
+               root
+      end
+    end
+
     test "refuses paths that leave the skill" do
       for path <- ["../x", "a/../b", "/abs", "a//b", "a\\b", ""] do
         assert {:error, {:invalid_path, ^path}} =
@@ -314,6 +428,14 @@ defmodule Arbor.MCP.SkillsTest do
              ]
 
       assert [%{uri: "skill://team/acme/billing/refunds/disputes/SKILL.md"}] = nested.resources
+    end
+
+    test "skips symbolic links outside the skills it finds", %{tmp_dir: tmp_dir} do
+      code_review(tmp_dir)
+      File.mkdir_p!(Path.join(tmp_dir, "notes"))
+      File.ln_s!("/etc", Path.join(tmp_dir, "notes/link"))
+
+      assert {:ok, [%Skill{uri: "skill://code-review/SKILL.md"}]} = Skills.load_all(tmp_dir)
     end
 
     test "names the directory of an invalid skill", %{tmp_dir: tmp_dir} do
@@ -380,6 +502,35 @@ defmodule Arbor.MCP.SkillsTest do
       assert {:error, {:name_mismatch, "a", "b"}} =
                Skills.parse_entry(%{base | "uri" => "skill://b/SKILL.md"})
 
+      # A manifest URI must be inside the skill, however it is spelled.
+      for escape <- [
+            "skill://a/../b/secret",
+            "skill://a/%2e%2e/b/secret",
+            "skill://a/%2E%2E/b/secret",
+            "skill://a/x/../../b",
+            "skill://a/./x.md",
+            "skill://a//x.md",
+            "skill://a/x.md?v=1",
+            "skill://a/x.md#frag",
+            "skill://a/x%2Fy.md",
+            "skill://a/x%00.md",
+            "skill://a/x%zz.md",
+            "skill://a/"
+          ] do
+        entry = %{base | "resources" => [file, %{file | "uri" => escape}]}
+        assert {:error, {:invalid_entry, _message}} = Skills.parse_entry(entry), escape
+      end
+
+      for uri <- [
+            "a/SKILL.md",
+            "skill://a/../a/SKILL.md",
+            "skill:///a/SKILL.md",
+            "skill://a?x/SKILL.md"
+          ] do
+        entry = %{base | "uri" => uri, "resources" => "dynamic"}
+        assert {:error, _reason} = Skills.parse_entry(entry), uri
+      end
+
       assert {:error, {:missing_field, "description"}} =
                Skills.parse_entry(%{base | "frontmatter" => %{"name" => "a"}})
     end
@@ -439,6 +590,19 @@ defmodule Arbor.MCP.SkillsTest do
       assert :ok = Skills.verify_file(dynamic, skill.uri, @skill_md)
       assert :ok = Skills.verify_file(dynamic, "skill://code-review/anything.md", "generated")
 
+      # No manifest does not mean any URI: the file must be inside the skill.
+      for outside <- [
+            "skill://other/SKILL.md",
+            "skill://code-review/../other/SKILL.md",
+            "skill://code-review/%2e%2e/other.md",
+            "https://example.com/x",
+            "skill://code-review"
+          ] do
+        assert {:error, {:not_in_manifest, ^outside}} =
+                 Skills.verify_file(dynamic, outside, "generated"),
+               outside
+      end
+
       assert {:error, {:frontmatter_mismatch, ["description"]}} =
                Skills.verify_file(
                  dynamic,
@@ -450,7 +614,9 @@ defmodule Arbor.MCP.SkillsTest do
 
   describe "resolve/2" do
     setup do
-      {:ok, skill} = Skills.new(%{"SKILL.md" => @skill_md}, prefix: "acme")
+      {:ok, skill} =
+        Skills.new(%{"SKILL.md" => @skill_md, "assets/naïve file.txt" => "x"}, prefix: "acme")
+
       %{skill: skill}
     end
 
@@ -459,19 +625,68 @@ defmodule Arbor.MCP.SkillsTest do
                Skills.resolve(skill, "references/GUIDE.md")
 
       assert {:ok, "skill://acme/code-review/a.md"} = Skills.resolve(skill, "./x/../a.md")
+      assert {:ok, "skill://acme/code-review/a.md"} = Skills.resolve(skill, "a.md#section")
     end
 
-    test "refuses references that leave the skill", %{skill: skill} do
+    test "encodes names as load/2 does, whether or not the reference is encoded", %{skill: skill} do
+      listed = "skill://acme/code-review/assets/na%C3%AFve%20file.txt"
+      assert listed in Enum.map(skill.resources, & &1.uri)
+
+      assert {:ok, ^listed} = Skills.resolve(skill, "assets/naïve file.txt")
+      assert {:ok, ^listed} = Skills.resolve(skill, "assets/na%C3%AFve%20file.txt")
+    end
+
+    test "refuses references that leave the skill or are not relative paths", %{skill: skill} do
       for reference <- [
             "../other/SKILL.md",
+            "%2e%2e/other/SKILL.md",
+            "a/%2E%2E/%2e%2e/b",
             "/etc/passwd",
             "skill://b/SKILL.md",
+            "file:/etc/passwd",
+            "data:text/plain,hi",
             "a//b",
             "",
-            "a?x"
+            "a?x",
+            "a\\b",
+            "a%00b",
+            "a%2Fb",
+            "a%zz",
+            <<"a", 0xFF>>
           ] do
-        assert :error = Skills.resolve(skill, reference), reference
+        assert :error = Skills.resolve(skill, reference), inspect(reference)
       end
+    end
+  end
+
+  describe "manifest_uri/2" do
+    test "finds a file however its name is percent-encoded" do
+      {:ok, skill} = Skills.new(%{"SKILL.md" => @skill_md, "assets/naïve file.txt" => "x"})
+      listed = "skill://code-review/assets/na%C3%AFve%20file.txt"
+
+      assert {:ok, ^listed} = Skills.manifest_uri(skill, listed)
+
+      assert {:ok, ^listed} =
+               Skills.manifest_uri(skill, "skill://code-review/assets/naïve file.txt")
+
+      assert {:ok, ^listed} =
+               Skills.manifest_uri(skill, "skill://code-review/assets/na%c3%afve%20file.txt")
+
+      assert :error = Skills.manifest_uri(skill, "skill://code-review/assets/other.txt")
+      assert :error = Skills.manifest_uri(skill, "skill://code-review/assets/../SKILL.md")
+    end
+
+    test "a dynamic skill contains its SKILL.md and paths inside its directory" do
+      {:ok, skill} = Skills.new(%{"SKILL.md" => @skill_md})
+      dynamic = %{skill | resources: :dynamic}
+
+      assert {:ok, "skill://code-review/SKILL.md"} = Skills.manifest_uri(dynamic, skill.uri)
+
+      assert {:ok, "skill://code-review/a/b.md"} =
+               Skills.manifest_uri(dynamic, "skill://code-review/a/b.md")
+
+      assert :error = Skills.manifest_uri(dynamic, "skill://code-review-2/a.md")
+      assert :error = Skills.manifest_uri(dynamic, "skill://code-review/../x")
     end
   end
 

@@ -918,7 +918,13 @@ defmodule Arbor.MCP.Client do
   A listing may be empty or partial, so its absence of a skill proves
   nothing: `get_skill/3` answers for any skill the server serves. Returns
   `{:error, :skills_not_supported}` without a request when the server did not
-  declare the extension. Takes `:cursor` and `:timeout`.
+  declare the extension.
+
+  ## Options
+
+  `:cursor` and `:timeout`, and the request options of `list_tools/2` such as
+  `:cache_mode`. The Skills functions always return results as described
+  here and errors as `Arbor.MCP.Error` structs; `:format` does not apply.
   """
   @spec list_skills(t(), keyword()) ::
           {:ok, SkillOperations.listing()} | {:error, term()}
@@ -927,12 +933,15 @@ defmodule Arbor.MCP.Client do
   @doc """
   Gets the entry for one skill by the URI of its `SKILL.md`.
 
-  The result is a point-in-time manifest. Call it again to refresh a skill's
+  Returns `{:ok, %{skill: skill, ttl_ms: ttl_ms, cache_scope: cache_scope}}`.
+  The skill is a point-in-time manifest, and `:ttl_ms` is the server's hint
+  for how long to treat it as current. Call this again to refresh a skill's
   digests, for example after `read_skill_file/4` reports a mismatch. A server
-  answers `-32602` for a URI it serves no skill at.
+  answers `-32602` for a URI it serves no skill at. Takes the options of
+  `list_skills/2` except `:cursor`.
   """
   @spec get_skill(t(), String.t(), keyword()) ::
-          {:ok, Arbor.MCP.Skills.Skill.t()} | {:error, term()}
+          {:ok, SkillOperations.entry()} | {:error, term()}
   def get_skill(client, uri, opts \\ []) when is_binary(uri) and is_list(opts),
     do: SkillOperations.get(client, uri, opts)
 
@@ -947,8 +956,18 @@ defmodule Arbor.MCP.Client do
   `{:digest_mismatch, uri}`. Refresh the skill with `get_skill/3` and treat
   it as changed.
 
+  `uri` may be spelled with different percent-encoding than the manifest
+  uses; the file is requested by the manifest's spelling. A copy from the
+  client's response cache that fails verification is fetched once more from
+  the server before the error is returned.
+
+  A skill whose `resources` is `"dynamic"` has no manifest. Its files are not
+  checked for size or digest, only that the URI is inside the skill's
+  directory and that the `SKILL.md` frontmatter matches the entry.
+
   Files are fetched one at a time, when needed. Reading a file does not load
   the skill into a model's context; that, and any approval, is the host's.
+  Takes the options of `list_skills/2` except `:cursor`.
   """
   @spec read_skill_file(t(), Arbor.MCP.Skills.Skill.t(), String.t(), keyword()) ::
           {:ok, binary()} | {:error, term()}
@@ -963,8 +982,10 @@ defmodule Arbor.MCP.Client do
 
   Returns one page: `:resources` (a subdirectory has the `mimeType`
   `inode/directory`), `:next_cursor`, `:ttl_ms` and `:cache_scope`. The
-  request is sent only to a server that declared `directoryRead`; otherwise
-  the result is `{:error, :directory_read_not_supported}`.
+  request is sent only to a server that declared `directoryRead`. Otherwise
+  the result is `{:error, :directory_read_not_supported}`, or
+  `{:error, :skills_not_supported}` when the server did not declare the
+  extension at all. Takes the options of `list_skills/2`.
 
   A directory listing is a live view. It never extends a skill's manifest:
   a file it shows that the manifest lacks is refused by `read_skill_file/4`

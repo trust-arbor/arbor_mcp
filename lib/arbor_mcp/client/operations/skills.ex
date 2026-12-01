@@ -9,6 +9,7 @@ defmodule Arbor.MCP.Client.Operations.Skills do
 
   alias Arbor.MCP.Client.Internal.Request, as: ClientRequest
   alias Arbor.MCP.Client.Types
+  alias Arbor.MCP.Error
   alias Arbor.MCP.Internal.RequestParams
   alias Arbor.MCP.Skills
   alias Arbor.MCP.Skills.{Extension, Skill}
@@ -28,14 +29,21 @@ defmodule Arbor.MCP.Client.Operations.Skills do
           cache_scope: String.t() | nil
         }
 
+  @type entry :: %{
+          skill: Skill.t(),
+          ttl_ms: non_neg_integer() | nil,
+          cache_scope: String.t() | nil
+        }
+
   @doc "Requests one page of the skills a server lists."
   @spec list(Types.client(), Types.request_opts()) :: {:ok, listing()} | {:error, term()}
   def list(client, opts \\ []) do
     {params, opts} = RequestParams.take_cursor(opts)
 
     with :ok <- require_extension(client),
-         {:ok, %{"skills" => entries} = result} when is_list(entries) <-
-           request(client, "skills/list", params, opts, 10_000) do
+         {:ok, result} <- request(client, "skills/list", params, opts),
+         {:ok, entries} <- field(result, "skills", &is_list/1),
+         {:ok, page} <- page(result) do
       {skills, invalid} =
         Enum.reduce(entries, {[], []}, fn entry, {skills, invalid} ->
           case Skills.parse_entry(entry) do
@@ -44,34 +52,21 @@ defmodule Arbor.MCP.Client.Operations.Skills do
           end
         end)
 
-      {:ok,
-       result
-       |> page()
-       |> Map.merge(%{skills: Enum.reverse(skills), invalid: Enum.reverse(invalid)})}
-    else
-      {:ok, other} -> {:error, {:invalid_result, other}}
-      error -> error
+      {:ok, Map.merge(page, %{skills: Enum.reverse(skills), invalid: Enum.reverse(invalid)})}
     end
   end
 
   @doc "Requests the entry of the skill whose `SKILL.md` is at `uri`."
-  @spec get(Types.client(), String.t(), Types.request_opts()) ::
-          {:ok, Skill.t()} | {:error, term()}
+  @spec get(Types.client(), String.t(), Types.request_opts()) :: {:ok, entry()} | {:error, term()}
   def get(client, uri, opts \\ []) when is_binary(uri) do
     with :ok <- require_extension(client),
-         {:ok, %{"skill" => entry}} <-
-           request(client, "skills/get", RequestParams.uri(uri), opts, 10_000),
-         {:ok, %Skill{uri: ^uri} = skill} <- Skills.parse_entry(entry) do
-      {:ok, skill}
-    else
-      {:ok, %Skill{uri: other}} ->
-        {:error, {:invalid_entry, "the server answered for #{other}"}}
-
-      {:ok, other} ->
-        {:error, {:invalid_result, other}}
-
-      error ->
-        error
+         {:ok, result} <- request(client, "skills/get", RequestParams.uri(uri), opts),
+         {:ok, entry} <- field(result, "skill", &is_map/1),
+         {:ok, page} <- page(result),
+         {:ok, skill} <- Skills.parse_entry(entry) do
+      if skill.uri == uri,
+        do: {:ok, %{skill: skill, ttl_ms: page.ttl_ms, cache_scope: page.cache_scope}},
+        else: {:error, {:invalid_entry, "the server answered for #{skill.uri}"}}
     end
   end
 
@@ -83,40 +78,49 @@ defmodule Arbor.MCP.Client.Operations.Skills do
     params = Map.merge(RequestParams.uri(uri), cursor)
 
     with :ok <- require_directory_read(client),
-         {:ok, %{"resources" => resources} = result} when is_list(resources) <-
-           request(client, Extension.directory_method(), params, opts, 10_000) do
-      {:ok, result |> page() |> Map.put(:resources, resources)}
-    else
-      {:ok, other} -> {:error, {:invalid_result, other}}
-      error -> error
+         {:ok, result} <- request(client, Extension.directory_method(), params, opts),
+         {:ok, resources} <- field(result, "resources", &is_list/1),
+         {:ok, page} <- page(result) do
+      {:ok, Map.put(page, :resources, resources)}
     end
   end
 
   @doc """
   Reads one file of a skill and verifies it against the skill's manifest.
 
-  A file the manifest does not list is refused without a request.
+  A file the skill does not contain is refused without a request. A copy
+  from the client's response cache that fails verification is fetched once
+  more from the server, since it may only be stale.
   """
   @spec read_file(Types.client(), Skill.t(), String.t(), Types.request_opts()) ::
           {:ok, binary()} | {:error, term()}
   def read_file(client, %Skill{} = skill, uri, opts \\ []) when is_binary(uri) do
-    with :ok <- listed(skill, uri),
-         {:ok, %{"contents" => contents}} when is_list(contents) <-
-           request(client, "resources/read", RequestParams.uri(uri), opts, 10_000),
-         {:ok, content} <- content(contents, uri),
-         :ok <- Skills.verify_file(skill, uri, content) do
-      {:ok, content}
-    else
-      {:ok, other} -> {:error, {:invalid_result, other}}
-      error -> error
+    case Skills.manifest_uri(skill, uri) do
+      {:ok, listed} ->
+        with {:error, reason} <- fetch_verified(client, skill, listed, opts) do
+          if stale_cache?(reason) and Keyword.get(opts, :cache_mode, :use) == :use,
+            do: fetch_verified(client, skill, listed, Keyword.put(opts, :cache_mode, :refresh)),
+            else: {:error, reason}
+        end
+
+      :error ->
+        {:error, {:not_in_manifest, uri}}
     end
   end
 
-  defp listed(%Skill{resources: :dynamic}, _uri), do: :ok
-
-  defp listed(%Skill{resources: resources}, uri) do
-    if Enum.any?(resources, &(&1.uri == uri)), do: :ok, else: {:error, {:not_in_manifest, uri}}
+  defp fetch_verified(client, skill, uri, opts) do
+    with {:ok, result} <- request(client, "resources/read", RequestParams.uri(uri), opts),
+         {:ok, contents} <- field(result, "contents", &is_list/1),
+         {:ok, content} <- content(contents, uri),
+         :ok <- Skills.verify_file(skill, uri, content) do
+      {:ok, content}
+    end
   end
+
+  defp stale_cache?({:size_mismatch, _uri, _expected, _actual}), do: true
+  defp stale_cache?({:digest_mismatch, _uri}), do: true
+  defp stale_cache?({:frontmatter_mismatch, _fields}), do: true
+  defp stale_cache?(_reason), do: false
 
   defp content(contents, uri) do
     case Enum.find(contents, &(is_map(&1) and &1["uri"] == uri)) do
@@ -124,7 +128,7 @@ defmodule Arbor.MCP.Client.Operations.Skills do
         {:ok, text}
 
       %{"blob" => blob} when is_binary(blob) ->
-        case Base.decode64(blob) do
+        case Base.decode64(blob, ignore: :whitespace) do
           {:ok, bytes} -> {:ok, bytes}
           :error -> {:error, {:invalid_content, uri}}
         end
@@ -134,17 +138,55 @@ defmodule Arbor.MCP.Client.Operations.Skills do
     end
   end
 
+  defp field(result, key, valid?) do
+    case result do
+      %{^key => value} -> if valid?.(value), do: {:ok, value}, else: invalid(result)
+      _missing -> invalid(result)
+    end
+  end
+
+  defp invalid(result), do: {:error, {:invalid_result, result}}
+
   defp page(result) do
-    %{
-      next_cursor: result["nextCursor"],
-      ttl_ms: result["ttlMs"],
-      cache_scope: result["cacheScope"]
+    case result["nextCursor"] do
+      cursor when is_nil(cursor) or is_binary(cursor) ->
+        {:ok, %{next_cursor: cursor, ttl_ms: result["ttlMs"], cache_scope: result["cacheScope"]}}
+
+      _other ->
+        invalid(result)
+    end
+  end
+
+  # The results come back as maps, and errors as the structs every other
+  # client operation returns. The extension's results are always complete,
+  # so a round that asks for input is a protocol violation.
+  defp request(client, method, params, opts) do
+    opts = opts |> Keyword.delete(:mrtr) |> Keyword.put(:format, :map)
+
+    case ClientRequest.make_request(client, method, params, opts, 10_000) do
+      {:ok, %{"resultType" => type} = result} when type != "complete" -> invalid(result)
+      {:ok, %{} = result} -> {:ok, result}
+      {:ok, other} -> invalid(other)
+      {:error, reason} -> {:error, error(reason)}
+      other -> {:error, {:invalid_result, other}}
+    end
+  end
+
+  defp error(%{"code" => code} = error) when is_integer(code) do
+    %Error.ProtocolError{
+      code: code,
+      message: Map.get(error, "message", "Unknown error"),
+      data: Map.get(error, "data")
     }
   end
 
-  defp request(client, method, params, opts, timeout) do
-    ClientRequest.make_request(client, method, params, Keyword.put(opts, :format, :map), timeout)
+  defp error(%{type: :transport_error, reason: reason} = error) do
+    Error.transport_error(Map.get(error, :transport), reason, %{
+      message: Map.get(error, :message)
+    })
   end
+
+  defp error(reason), do: reason
 
   defp require_extension(client) do
     with {:ok, capabilities} <- Arbor.MCP.Client.server_capabilities(client) do

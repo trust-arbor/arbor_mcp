@@ -8,6 +8,7 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
   use ExUnit.Case, async: true
 
   alias Arbor.MCP.{Client, Server, Skills}
+  alias Arbor.MCP.Error.ProtocolError
   alias Arbor.MCP.Server.Dispatch
   alias Arbor.MCP.Skills.Skill
 
@@ -112,6 +113,19 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
     {server, client}
   end
 
+  defp connect(server, mode \\ :modern_only) do
+    {:ok, client} =
+      Client.start_link(
+        transport: :test,
+        server: server,
+        protocol_mode: mode,
+        health_check_interval: nil,
+        reconnect: false
+      )
+
+    client
+  end
+
   defp review do
     {:ok, skill} =
       Skills.new(%{
@@ -181,7 +195,7 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
       assert {:ok, %{skills: [%Skill{uri: "skill://code-review/SKILL.md"}]}} =
                Client.list_skills(client)
 
-      assert {:ok, %Skill{uri: "skill://acme/billing/refunds/SKILL.md"} = skill} =
+      assert {:ok, %{skill: %Skill{uri: "skill://acme/billing/refunds/SKILL.md"} = skill}} =
                Client.get_skill(client, "skill://acme/billing/refunds/SKILL.md")
 
       assert {:ok, @refunds} = Client.read_skill_file(client, skill, skill.uri)
@@ -190,7 +204,7 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
     test "answers -32602 for a skill it does not serve" do
       {_server, client} = start_with([review()])
 
-      assert {:error, %{"code" => -32602, "message" => message}} =
+      assert {:error, %ProtocolError{code: -32602, message: message}} =
                Client.get_skill(client, "skill://acme/billing/chargebacks/SKILL.md")
 
       assert message == "No skill is served at skill://acme/billing/chargebacks/SKILL.md"
@@ -198,7 +212,9 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
 
     test "serves text files as text and other bytes as a blob, both verified" do
       {_server, client} = start_with([review()])
-      {:ok, skill} = Client.get_skill(client, "skill://code-review/SKILL.md")
+
+      {:ok, %{skill: skill, ttl_ms: 0, cache_scope: "private"}} =
+        Client.get_skill(client, "skill://code-review/SKILL.md")
 
       assert {:ok, @review} = Client.read_skill_file(client, skill, skill.uri)
 
@@ -223,7 +239,7 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
 
     test "a file outside the manifest is refused without a request" do
       {_server, client} = start_with([review()])
-      {:ok, skill} = Client.get_skill(client, "skill://code-review/SKILL.md")
+      {:ok, %{skill: skill}} = Client.get_skill(client, "skill://code-review/SKILL.md")
 
       assert {:error, {:not_in_manifest, "skill://code-review/new.md"}} =
                Client.read_skill_file(client, skill, "skill://code-review/new.md")
@@ -234,7 +250,7 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
 
     test "a skill replaced on the server fails verification until refreshed" do
       {server, client} = start_with([review()])
-      {:ok, held} = Client.get_skill(client, "skill://code-review/SKILL.md")
+      {:ok, %{skill: held}} = Client.get_skill(client, "skill://code-review/SKILL.md")
 
       {:ok, changed} =
         Skills.new(%{"SKILL.md" => @review, "references/checklist.md" => "- tests\n- docs\n"})
@@ -249,7 +265,7 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
       assert {:error, %{"code" => -32602}} =
                Client.read_resource(client, "skill://code-review/assets/logo.bin", format: :map)
 
-      assert {:ok, fresh} = Client.get_skill(client, held.uri)
+      assert {:ok, %{skill: fresh}} = Client.get_skill(client, held.uri)
       assert fresh.resources != held.resources
       assert {:ok, "- tests\n- docs\n"} = Client.read_skill_file(client, fresh, checklist)
     end
@@ -292,7 +308,7 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
             "skill://acme",
             "skill://code-review/"
           ] do
-        assert {:error, %{"code" => -32602, "message" => message}} =
+        assert {:error, %ProtocolError{code: -32602, message: message}} =
                  Client.read_resource_directory(client, uri),
                uri
 
@@ -309,13 +325,13 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
       assert {:ok, %{skills: [%Skill{uri: "skill://acme/billing/refunds/SKILL.md"}]}} =
                Client.list_skills(client)
 
-      assert {:error, %{"code" => -32602}} =
+      assert {:error, %ProtocolError{code: -32602}} =
                Client.get_skill(client, "skill://code-review/SKILL.md")
 
       assert {:error, %{"code" => -32602}} =
                Client.read_resource(client, "skill://code-review/SKILL.md", format: :map)
 
-      assert {:error, %{"code" => -32602}} =
+      assert {:error, %ProtocolError{code: -32602}} =
                Client.read_resource_directory(client, "skill://code-review")
     end
 
@@ -352,7 +368,7 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
       assert Enum.map(first ++ second ++ third, &Skill.name/1) ==
                Enum.map(1..205, &"skill-#{&1}")
 
-      assert {:error, %{"code" => -32602, "message" => "Invalid cursor"}} =
+      assert {:error, %ProtocolError{code: -32602, message: "Invalid cursor"}} =
                Client.list_skills(client, cursor: "not-a-cursor")
     end
   end
@@ -376,7 +392,8 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
             {"resources/directory/read", %{"uri" => "skill://code-review"}}
           ] do
         request = %{"jsonrpc" => "2.0", "id" => 1, "method" => method, "params" => params}
-        assert %{"error" => %{"code" => -32601}} = dispatch(request, Plain), method
+        # Generated serves all three methods to a modern client.
+        assert %{"error" => %{"code" => -32601}} = dispatch(request, Generated), method
       end
     end
   end
@@ -398,46 +415,325 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
 
       assert {:ok, %{skills: [], next_cursor: nil}} = Client.list_skills(client, cursor: "page-2")
 
-      assert {:ok, %Skill{uri: ^uri} = skill} = Client.get_skill(client, uri)
+      assert {:ok, %{skill: %Skill{uri: ^uri} = skill}} = Client.get_skill(client, uri)
       assert Skill.dynamic?(skill)
       assert {:ok, content} = Client.read_skill_file(client, skill, uri)
       assert content == Generated.skill_md()
 
       assert {:error,
-              %{"code" => -32602, "message" => "No skill is served at skill://x/SKILL.md"}} =
+              %ProtocolError{code: -32602, message: "No skill is served at skill://x/SKILL.md"}} =
                Client.get_skill(client, "skill://x/SKILL.md")
 
       assert {:ok, %{resources: [%{"name" => "SKILL.md"}]}} =
                Client.read_resource_directory(client, "skill://reports/daily")
 
-      assert {:error, %{"code" => -32602}} =
+      assert {:error, %ProtocolError{code: -32602}} =
                Client.read_resource_directory(client, "skill://reports")
     end
 
-    test "added skills are listed after the handler's last page and served first" do
+    test "added skills follow the handler's last page on pages of their own" do
       {:ok, server} = Server.start_link(transport: :test, handler: Generated)
       :ok = Server.add_skill(server, review())
-
-      {:ok, client} =
-        Client.start_link(
-          transport: :test,
-          server: server,
-          protocol_mode: :modern_only,
-          health_check_interval: nil,
-          reconnect: false
-        )
+      client = connect(server)
 
       assert {:ok, %{skills: [%Skill{resources: :dynamic}], next_cursor: "page-2"}} =
                Client.list_skills(client)
 
-      assert {:ok, %{skills: [%Skill{uri: "skill://code-review/SKILL.md"}], next_cursor: nil}} =
+      assert {:ok, %{skills: [], next_cursor: cursor}} =
                Client.list_skills(client, cursor: "page-2")
 
-      assert {:ok, %Skill{}} = Client.get_skill(client, "skill://code-review/SKILL.md")
-      assert {:ok, %Skill{}} = Client.get_skill(client, Generated.uri())
+      assert is_binary(cursor)
+
+      assert {:ok, %{skills: [%Skill{uri: "skill://code-review/SKILL.md"}], next_cursor: nil}} =
+               Client.list_skills(client, cursor: cursor)
+
+      assert {:ok, %{skill: %Skill{}}} = Client.get_skill(client, "skill://code-review/SKILL.md")
+      assert {:ok, %{skill: %Skill{}}} = Client.get_skill(client, Generated.uri())
 
       assert {:ok, %{resources: [_, _, _]}} =
                Client.read_resource_directory(client, "skill://code-review")
+    end
+
+    test "an added skill replaces the handler's entry for the same URI, listed or not" do
+      {:ok, server} = Server.start_link(transport: :test, handler: Generated)
+
+      {:ok, override} =
+        Skills.new(%{"SKILL.md" => Generated.skill_md()}, prefix: "reports")
+
+      assert override.uri == Generated.uri()
+      :ok = Server.add_skill(server, override, listed: false)
+      client = connect(server)
+
+      assert {:ok, %{skills: [], next_cursor: "page-2"}} = Client.list_skills(client)
+
+      # skills/get and resources/read answer from the added skill.
+      assert {:ok, %{skill: %Skill{resources: [_skill_md]}}} =
+               Client.get_skill(client, Generated.uri())
+    end
+
+    test "a handler that only lists skills does not serve the extension" do
+      defmodule ListOnly do
+        @moduledoc false
+        use Arbor.MCP.Server.Handler
+
+        @impl true
+        def handle_list_skills(_cursor, state), do: {:ok, [], state}
+      end
+
+      {_server, client} = start(ListOnly)
+      assert {:error, :skills_not_supported} = Client.list_skills(client)
+
+      assert %{"error" => %{"code" => -32601}} =
+               dispatch(server_request("skills/list", %{}), ListOnly)
+    end
+
+    test "directoryRead is declared only when the handler lists its own directories" do
+      defmodule NoDirectories do
+        @moduledoc false
+        use Arbor.MCP.Server.Handler
+
+        @impl true
+        def handle_get_skill(uri, state),
+          do:
+            {:error, Arbor.MCP.Error.protocol_error(-32602, "No skill is served at #{uri}"),
+             state}
+      end
+
+      {:ok, server} = Server.start_link(transport: :test, handler: NoDirectories)
+      :ok = Server.add_skill(server, review())
+      client = connect(server)
+
+      # The registry could list its own directories, but not the handler's,
+      # and directoryRead promises every skill directory the server serves.
+      assert {:ok, capabilities} = Client.server_capabilities(client)
+      assert capabilities["extensions"][@extension] == %{}
+
+      assert {:error, :directory_read_not_supported} =
+               Client.read_resource_directory(client, "skill://code-review")
+    end
+  end
+
+  describe "skills that share files" do
+    @outer "---\nname: refunds\ndescription: Process refunds.\n---\n"
+    @inner "---\nname: disputes\ndescription: Handle disputes.\n---\n"
+
+    defp nested(inner \\ @inner) do
+      {:ok, outer} =
+        Skills.new(%{"SKILL.md" => @outer, "disputes/SKILL.md" => inner}, prefix: "acme")
+
+      {:ok, inner} = Skills.new(%{"SKILL.md" => inner}, prefix: "acme/refunds")
+      {outer, inner}
+    end
+
+    test "a file has one content, whichever skill it is read through" do
+      {outer, inner} = nested()
+      {:ok, server} = Server.start_link(transport: :test, handler: Plain)
+      :ok = Server.add_skills(server, [outer, inner])
+      client = connect(server)
+
+      for uri <- [outer.uri, inner.uri] do
+        {:ok, %{skill: skill}} = Client.get_skill(client, uri)
+
+        for %{uri: file} <- skill.resources do
+          assert {:ok, _content} = Client.read_skill_file(client, skill, file), file
+        end
+      end
+    end
+
+    test "changing a shared file through one skill alone is refused" do
+      {outer, inner} = nested()
+      {:ok, server} = Server.start_link(transport: :test, handler: Plain)
+      :ok = Server.add_skills(server, [outer, inner])
+
+      {changed_outer, changed_inner} = nested(@inner <> "More.\n")
+      shared = inner.uri
+
+      assert {:error, {:uri_conflict, ^shared}} = Server.add_skill(server, changed_inner)
+      assert {:error, {:uri_conflict, ^shared}} = Server.add_skill(server, changed_outer)
+
+      # Nothing was replaced, so both manifests still verify.
+      client = connect(server)
+      {:ok, %{skill: skill}} = Client.get_skill(client, outer.uri)
+      assert {:ok, @inner} = Client.read_skill_file(client, skill, shared)
+
+      # Together they replace cleanly.
+      assert :ok = Server.add_skills(server, [changed_outer, changed_inner])
+      {:ok, %{skill: skill}} = Client.get_skill(client, inner.uri)
+      assert {:ok, @inner <> "More.\n"} = Client.read_skill_file(client, skill, shared)
+    end
+
+    test "skills added together must agree on a shared file" do
+      {outer, _inner} = nested()
+      {_other_outer, changed_inner} = nested(@inner <> "More.\n")
+      {:ok, server} = Server.start_link(transport: :test, handler: Plain)
+
+      assert {:error, {:uri_conflict, _uri}} = Server.add_skills(server, [outer, changed_inner])
+      assert {:error, :skills_not_supported} = Client.list_skills(connect(server))
+    end
+
+    test "removing one owner keeps a shared file for the other" do
+      {outer, inner} = nested()
+      {:ok, server} = Server.start_link(transport: :test, handler: Plain)
+      :ok = Server.add_skills(server, [outer, inner])
+      client = connect(server)
+
+      :ok = Server.remove_skill(server, inner.uri)
+      {:ok, %{skill: skill}} = Client.get_skill(client, outer.uri)
+      assert {:ok, @inner} = Client.read_skill_file(client, skill, inner.uri)
+
+      :ok = Server.remove_skill(server, outer.uri)
+
+      # With no skill left the server serves no resources at all.
+      assert {:error, %{"code" => -32601}} =
+               Client.read_resource(client, inner.uri, format: :map)
+    end
+
+    test "an unlisted skill below another does not show in its directories" do
+      {:ok, outer} = Skills.new(%{"SKILL.md" => @outer, "email.md" => "hi"}, prefix: "acme")
+      {:ok, hidden} = Skills.new(%{"SKILL.md" => @inner}, prefix: "acme/refunds")
+      {:ok, server} = Server.start_link(transport: :test, handler: Plain)
+      :ok = Server.add_skill(server, outer)
+      :ok = Server.add_skill(server, hidden, listed: false)
+      client = connect(server)
+
+      assert {:ok, %{resources: resources}} =
+               Client.read_resource_directory(client, "skill://acme/refunds")
+
+      assert Enum.map(resources, & &1["name"]) == ["SKILL.md", "email.md"]
+
+      # It is still served by URI, as an unlisted skill is.
+      assert {:ok, %{resources: [%{"name" => "SKILL.md"}]}} =
+               Client.read_resource_directory(client, "skill://acme/refunds/disputes")
+    end
+
+    test "a skill whose manifest does not describe its files is refused" do
+      {:ok, server} = Server.start_link(transport: :test, handler: Plain)
+      skill = review()
+      [first | rest] = skill.resources
+      forged = %{skill | resources: [%{first | digest: Skills.digest("other")} | rest]}
+
+      assert {:error, {:invalid_definition, :skill}} = Server.add_skill(server, forged)
+    end
+  end
+
+  describe "replacing skills while clients page and read" do
+    test "a replaced skill keeps its place in the listing" do
+      skills =
+        for n <- 1..150 do
+          {:ok, skill} =
+            Skills.new(%{"SKILL.md" => "---\nname: skill-#{n}\ndescription: d\n---\n"})
+
+          skill
+        end
+
+      {server, client} = start_with(skills)
+      assert {:ok, %{skills: first, next_cursor: cursor}} = Client.list_skills(client)
+
+      {:ok, changed} =
+        Skills.new(%{"SKILL.md" => "---\nname: skill-1\ndescription: changed\n---\n"})
+
+      :ok = Server.add_skill(server, changed)
+
+      assert {:ok, %{skills: second, next_cursor: nil}} =
+               Client.list_skills(client, cursor: cursor)
+
+      names = Enum.map(first ++ second, &Skill.name/1)
+      assert names == Enum.uniq(names)
+      assert length(names) == 150
+    end
+
+    test "concurrent replacements leave every listed file readable" do
+      {server, client} = start_with([review()])
+
+      versions =
+        for n <- 1..20 do
+          {:ok, skill} =
+            Skills.new(%{"SKILL.md" => @review, "references/v#{n}.md" => "version #{n}\n"})
+
+          skill
+        end
+
+      versions
+      |> Task.async_stream(&Server.add_skill(server, &1), max_concurrency: 20)
+      |> Enum.each(fn {:ok, result} -> assert result == :ok end)
+
+      {:ok, %{skill: skill}} = Client.get_skill(client, "skill://code-review/SKILL.md")
+      assert [_skill_md, _version] = skill.resources
+
+      for %{uri: uri} <- skill.resources do
+        assert {:ok, _content} = Client.read_skill_file(client, skill, uri)
+      end
+
+      # Files of the versions that lost are gone.
+      assert {:ok, %{resources: [_one]}} =
+               Client.read_resource_directory(client, "skill://code-review/references")
+    end
+
+    test "a resource registered at a skill file's URI does not replace the skill's bytes" do
+      {server, client} = start_with([review()])
+      uri = "skill://code-review/SKILL.md"
+
+      :ok = Server.add_resource(server, %{uri: uri, name: "SKILL.md"}, fn _uri -> "replaced" end)
+
+      :ok =
+        Server.add_resource_template(server, %{uriTemplate: "skill://{+path}", name: "any"}, fn _,
+                                                                                                _ ->
+          "replaced"
+        end)
+
+      {:ok, %{skill: skill}} = Client.get_skill(client, uri)
+      assert {:ok, @review} = Client.read_skill_file(client, skill, uri)
+    end
+  end
+
+  describe "directory cursors" do
+    test "page a large directory and belong to the directory they were issued for" do
+      files = for n <- 1..501, into: %{"SKILL.md" => @review}, do: {"d/#{n}.txt", "x"}
+      {:ok, big} = Skills.new(files)
+      {_server, client} = start_with([big])
+
+      assert {:ok, %{resources: first, next_cursor: cursor}} =
+               Client.read_resource_directory(client, "skill://code-review/d")
+
+      assert length(first) == 500 and is_binary(cursor)
+
+      assert {:ok, %{resources: [_last], next_cursor: nil}} =
+               Client.read_resource_directory(client, "skill://code-review/d", cursor: cursor)
+
+      for {uri, bad} <- [
+            {"skill://code-review", cursor},
+            {"skill://code-review/d", "not-a-cursor"},
+            {"skill://code-review/d", Base.url_encode64("arbor-directory:", padding: false)}
+          ] do
+        assert {:error, %ProtocolError{code: -32602, message: "Invalid cursor"}} =
+                 Client.read_resource_directory(client, uri, cursor: bad)
+      end
+    end
+  end
+
+  describe "the client's response cache" do
+    test "a cached file that no longer verifies is fetched again" do
+      {:ok, server} =
+        Server.start_link(
+          transport: :test,
+          handler: Plain,
+          cache_hints: %{"resources/read" => %{ttl_ms: 300_000, cache_scope: :public}}
+        )
+
+      :ok = Server.add_skill(server, review())
+      client = connect(server)
+      checklist = "skill://code-review/references/checklist.md"
+
+      {:ok, %{skill: old}} = Client.get_skill(client, "skill://code-review/SKILL.md")
+      assert {:ok, "- tests\n"} = Client.read_skill_file(client, old, checklist)
+
+      {:ok, changed} =
+        Skills.new(%{"SKILL.md" => @review, "references/checklist.md" => "- tests\n- docs\n"})
+
+      :ok = Server.add_skill(server, changed)
+      {:ok, %{skill: fresh}} = Client.get_skill(client, old.uri)
+
+      assert {:ok, "- tests\n- docs\n"} = Client.read_skill_file(client, fresh, checklist)
     end
   end
 
@@ -469,7 +765,7 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
         )
 
       assert {:ok, %{skills: [%Skill{} = skill], invalid: []}} = Client.list_skills(client)
-      assert {:ok, ^skill} = Client.get_skill(client, skill.uri)
+      assert {:ok, %{skill: ^skill}} = Client.get_skill(client, skill.uri)
 
       for %{uri: uri} <- skill.resources do
         assert {:ok, content} = Client.read_skill_file(client, skill, uri)
@@ -479,7 +775,7 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
       assert {:ok, %{resources: [_md, _assets, _references]}} =
                Client.read_resource_directory(client, skill.root)
 
-      assert {:error, %{"code" => -32602}} =
+      assert {:error, %ProtocolError{code: -32602}} =
                Client.get_skill(client, "skill://missing/SKILL.md")
     end
   end

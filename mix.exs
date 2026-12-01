@@ -138,7 +138,7 @@ defmodule Arbor.MCP.MixProject do
       # Parses SKILL.md frontmatter for the Skills extension (Arbor.MCP.Skills).
       # Optional: only servers that load skills and clients that verify them
       # need it.
-      external_dep(:yaml_elixir, "~> 2.12", optional: true),
+      external_dep(:yamerl, "~> 0.10", optional: true),
       external_dep(:html_entities, "~> 0.5", only: [:dev, :test]),
       external_dep(:propcheck, "~> 1.4", only: :test),
       external_dep(:benchee, "~> 1.0", only: [:dev, :test]),

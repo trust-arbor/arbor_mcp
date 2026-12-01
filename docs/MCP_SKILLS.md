@@ -27,10 +27,10 @@ Reading `SKILL.md` frontmatter needs a YAML parser, which is an optional
 dependency. Add it to load skills on a server or verify them on a client:
 
 ```elixir
-{:yaml_elixir, "~> 2.12"}
+{:yamerl, "~> 0.10"}
 ```
 
-Without it, `Arbor.MCP.Skills.load/2` and verification of a `SKILL.md` return
+A project that already depends on `:yaml_elixir` has it. Without it, `Arbor.MCP.Skills.load/2` and verification of a `SKILL.md` return
 `{:error, :yaml_unavailable}`.
 
 ## Serving skills
@@ -44,7 +44,8 @@ Load a skill directory and add it to a running server:
 
 From then on the server:
 
-- declares the extension with `directoryRead`, and the `resources` capability;
+- declares the extension with `directoryRead`, and the `resources` capability
+  (a handler that also serves skills of its own changes this; see below);
 - lists the skill in `skills/list` and answers `skills/get` for it;
 - serves each file through `resources/read`, valid UTF-8 as text and anything
   else as a blob;
@@ -56,8 +57,10 @@ skills nested in other skills:
 
 ```elixir
 {:ok, skills} = Arbor.MCP.Skills.load_all("priv/skills", prefix: "acme")
-for skill <- skills, do: :ok = Arbor.MCP.Server.add_skill(server, skill)
+:ok = Arbor.MCP.Server.add_skills(server, skills)
 ```
+
+`add_skills/3` adds all of them or none.
 
 ### URIs
 
@@ -77,7 +80,11 @@ scheme, pass `:root_uri`, such as
 - The skill has at most 512 files and 16 MiB in total, the limits every host
   must support. Pass `enforce_limits: false` to serve a larger one, which
   hosts may refuse.
-- No file is a symbolic link, and no path leaves the directory.
+- Neither the directory nor anything in it is a symbolic link, and no path
+  leaves the directory. The check is made when the directory is read, so load
+  only from a directory that untrusted users cannot change while it loads.
+- The frontmatter is at most 64 KiB, has only string keys, repeats no key and
+  uses no YAML anchors or aliases.
 
 Every other frontmatter field passes through unchanged. `.git` directories and
 `.DS_Store` files are left out; `:exclude` replaces that list.
@@ -85,9 +92,20 @@ Every other frontmatter field passes through unchanged. `.git` directories and
 ### Content and changes
 
 `load/2` reads every file into memory once. The manifest's digests are computed
-from those bytes and the server serves those bytes, so they cannot disagree,
-whatever happens on disk later. To publish a change, load the directory again
-and call `add_skill/3` again; `remove_skill/2` withdraws a skill.
+from those bytes and the server serves those bytes, whatever happens on disk
+later, and `add_skill/3` refuses a skill whose manifest does not describe its
+files. To publish a change, load the directory again and call `add_skill/3`
+again; `remove_skill/2` withdraws a skill.
+
+A file URI has one content on a server. Skills may share files, as a nested
+skill shares its files with the skill around it, so a change to a shared file
+must replace every skill that publishes it in one `add_skills/3` call.
+Replacing only one returns `{:error, {:uri_conflict, uri}}`. A skill's file
+is served from the skill even if a resource or resource template is
+registered for the same URI.
+
+Only files are served. An empty directory on disk is not part of a skill and
+is not listed.
 
 Clients learn of a change when they next call `skills/list` or `skills/get`.
 A client holding the old manifest fails verification on a changed file, which
@@ -102,9 +120,14 @@ A handler can serve skills itself with three optional callbacks:
 `c:Arbor.MCP.Server.Handler.handle_list_skills/2`,
 `c:Arbor.MCP.Server.Handler.handle_get_skill/2` and
 `c:Arbor.MCP.Server.Handler.handle_read_resource_directory/3`. Exporting
-`handle_get_skill/2` declares the extension, and exporting the directory
-callback declares `directoryRead`. The handler serves the files from
-`handle_read_resource/2`.
+`handle_get_skill/2` declares the extension; `handle_list_skills/2` alone
+does not. The handler serves the files from `handle_read_resource/2`.
+
+`directoryRead` promises a listing of every skill directory the server
+serves. A handler that answers `handle_get_skill/2` therefore declares it
+only by also exporting the directory callback, even when skills added with
+`add_skill/3` are present. Entries a handler returns are
+`Arbor.MCP.Skills.Skill` structs or maps with string keys.
 
 This is the way to serve a skill whose content is generated per request. Its
 entry carries `"resources" => "dynamic"` in place of a manifest:
@@ -127,8 +150,9 @@ end
 
 A dynamic skill has no digests, so a host cannot verify it or bind an approval
 to its content, and some hosts decline to load one. Skills added with
-`add_skill/3` are answered before the callbacks and listed after the handler's
-last page.
+`add_skill/3` are answered before the callbacks, replace a handler entry with
+the same URI, and are listed on pages of their own after the handler's last
+page.
 
 ### Other details
 
@@ -148,7 +172,7 @@ last page.
 ```elixir
 {:ok, %{skills: skills, next_cursor: cursor}} = Arbor.MCP.Client.list_skills(client)
 
-{:ok, skill} = Arbor.MCP.Client.get_skill(client, "skill://code-review/SKILL.md")
+{:ok, %{skill: skill}} = Arbor.MCP.Client.get_skill(client, "skill://code-review/SKILL.md")
 {:ok, skill_md} = Arbor.MCP.Client.read_skill_file(client, skill, skill.uri)
 
 {:ok, uri} = Arbor.MCP.Skills.resolve(skill, "references/checklist.md")
@@ -158,7 +182,8 @@ last page.
 Each skill is an `Arbor.MCP.Skills.Skill` with its `:uri`, `:frontmatter` and
 `:resources`, the complete manifest. The client functions send nothing to a
 server that did not declare the extension, and return
-`{:error, :skills_not_supported}`.
+`{:error, :skills_not_supported}`. Protocol and transport errors come back as
+`Arbor.MCP.Error` structs.
 
 - `Arbor.MCP.Client.list_skills/2` returns one page. Entries the specification
   forbids loading, such as one with no `resources`, come back under `:invalid`
@@ -167,7 +192,13 @@ server that did not declare the extension, and return
 - `Arbor.MCP.Client.read_skill_file/4` fetches one file and returns it only if
   it verifies: the file is in the manifest, its size and SHA-256 digest match,
   and for the `SKILL.md` the frontmatter equals the entry's. A file the
-  manifest does not list is refused without a request.
+  manifest does not list is refused without a request. For a dynamic skill,
+  which has no manifest, only the URI's place inside the skill's directory
+  and the `SKILL.md` frontmatter are checked. A copy from the client's
+  response cache that fails is fetched once more before the error is
+  returned.
+- `Arbor.MCP.Client.get_skill/3` also returns the server's `:ttl_ms` and
+  `:cache_scope` hints for the entry.
 - `Arbor.MCP.Client.read_resource_directory/3` lists a directory on a server
   that declared `directoryRead`. It is a live view and never extends a
   manifest.
@@ -220,8 +251,8 @@ ArborMCP and the official TypeScript SDK's Skills implementation
 tested against each other in both directions, serving the same skill
 directory. Both publish identical manifests, the SDK's `SkillsClient` verifies
 every file an ArborMCP server serves, and the ArborMCP client verifies every
-file the SDK serves. The messages ArborMCP sends are also validated against
-the JSON schema the extension publishes.
+file the SDK serves. The results and errors an ArborMCP server sends are also
+validated against the JSON schema the extension publishes.
 
 Other hosts and servers are not tested. The specification is beta, and
 ArborMCP makes no claim about the official conformance suite's Skills

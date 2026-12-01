@@ -10,10 +10,10 @@ defmodule Arbor.MCP.Skills do
   [Skills extension](https://github.com/modelcontextprotocol/ext-skills), which
   ArborMCP tracks at its beta revision.
 
-  Reading `SKILL.md` frontmatter needs the optional `:yaml_elixir`
-  dependency:
+  Reading `SKILL.md` frontmatter needs the optional `:yamerl` dependency,
+  which `:yaml_elixir` also brings in:
 
-      {:yaml_elixir, "~> 2.12"}
+      {:yamerl, "~> 0.10"}
 
   ## Serving skills
 
@@ -33,7 +33,7 @@ defmodule Arbor.MCP.Skills do
   ## Using skills from a client
 
       {:ok, %{skills: skills}} = Arbor.MCP.Client.list_skills(client)
-      {:ok, skill} = Arbor.MCP.Client.get_skill(client, "skill://code-review/SKILL.md")
+      {:ok, %{skill: skill}} = Arbor.MCP.Client.get_skill(client, "skill://code-review/SKILL.md")
       {:ok, text} = Arbor.MCP.Client.read_skill_file(client, skill, skill.uri)
 
   `Arbor.MCP.Client.read_skill_file/4` reads one file and verifies it against
@@ -120,7 +120,9 @@ defmodule Arbor.MCP.Skills do
 
   Every file under the directory becomes part of the skill, including the
   files of any skill nested inside it. The directory must be named after the
-  skill, and symbolic links are refused.
+  skill. Symbolic links are refused, including the directory itself. That
+  is checked as the directory is read, so the directory must not be one that
+  untrusted users can change while it loads.
 
   ## Options
 
@@ -143,9 +145,11 @@ defmodule Arbor.MCP.Skills do
   def load(directory, opts \\ []) do
     directory = Path.expand(directory)
     exclude = Keyword.get(opts, :exclude, @default_exclude)
+    limits = Keyword.get(opts, :enforce_limits, true)
 
-    with {:ok, paths} <- walk(directory, "", exclude),
-         {:ok, files} <- read_files(directory, paths),
+    with :ok <- real_directory(directory),
+         {:ok, paths} <- walk(directory, exclude, :refuse),
+         {:ok, files} <- read_files(directory, paths, limits),
          {:ok, skill} <- new(files, opts) do
       # The Agent Skills specification requires the directory to carry the
       # skill's name.
@@ -180,9 +184,13 @@ defmodule Arbor.MCP.Skills do
     exclude = Keyword.get(opts, :exclude, @default_exclude)
     opts = Keyword.delete(opts, :root_uri)
 
-    with {:ok, base} <- prefix_segments(Keyword.get(opts, :prefix)),
-         {:ok, paths} <- walk(directory, "", exclude) |> tag(directory) do
+    # Finding the skills skips symbolic links; loading each skill refuses
+    # one inside it.
+    with {:ok, base} <- prefix_segments(Keyword.get(opts, :prefix)) |> tag(directory),
+         :ok <- real_directory(directory) |> tag(directory),
+         {:ok, paths} <- walk(directory, exclude, :skip) |> tag(directory) do
       paths
+      |> Enum.map(&elem(&1, 0))
       |> Enum.filter(&(Path.basename(&1) == @skill_md))
       |> Enum.map(&(&1 |> Path.dirname() |> Path.split() |> Enum.reject(fn s -> s == "." end)))
       |> Enum.reject(&(&1 == []))
@@ -197,12 +205,9 @@ defmodule Arbor.MCP.Skills do
         end
       end)
       |> case do
-        {:ok, skills} -> {:ok, skills |> Enum.reverse() |> Enum.sort_by(& &1.uri)}
+        {:ok, skills} -> {:ok, Enum.sort_by(skills, & &1.uri)}
         error -> error
       end
-    else
-      {:error, {:invalid_prefix, _prefix} = reason} -> {:error, {directory, reason}}
-      error -> error
     end
   end
 
@@ -220,6 +225,7 @@ defmodule Arbor.MCP.Skills do
          {:ok, frontmatter} <- Frontmatter.parse(skill_md),
          {:ok, root} <- root_uri(frontmatter["name"], opts),
          {:ok, built} <- build_files(files, root, Keyword.get(opts, :mime_types, %{})),
+         :ok <- no_path_conflicts(files),
          :ok <- check_limits(built, Keyword.get(opts, :enforce_limits, true)) do
       uri = root <> "/" <> @skill_md
       by_uri = Map.new(built, &{&1.uri, &1})
@@ -316,7 +322,10 @@ defmodule Arbor.MCP.Skills do
   @spec verify_file(Skill.t(), String.t(), binary()) :: :ok | {:error, verify_error()}
   def verify_file(%Skill{resources: :dynamic} = skill, uri, content)
       when is_binary(uri) and is_binary(content) do
-    verify_frontmatter(skill, uri, content)
+    case manifest_uri(skill, uri) do
+      {:ok, uri} -> verify_frontmatter(skill, uri, content)
+      :error -> {:error, {:not_in_manifest, uri}}
+    end
   end
 
   def verify_file(%Skill{resources: resources} = skill, uri, content)
@@ -342,22 +351,75 @@ defmodule Arbor.MCP.Skills do
     do: "sha256:" <> Base.encode16(:crypto.hash(:sha256, content), case: :lower)
 
   @doc """
+  Finds the URI under which a skill serves a file.
+
+  For a skill with a manifest this is the manifest's own spelling of `uri`,
+  matched exactly or after percent-decoding, so `my%20file.md` and a
+  differently encoded form of the same name find the same entry. For a
+  dynamic skill, which has no manifest, it is `uri` itself when that is the
+  `SKILL.md` or a path inside the skill's directory.
+
+  Returns `:error` for a file the skill does not contain.
+  """
+  @spec manifest_uri(Skill.t(), String.t()) :: {:ok, String.t()} | :error
+  def manifest_uri(%Skill{resources: :dynamic, uri: uri}, uri), do: {:ok, uri}
+
+  def manifest_uri(%Skill{resources: :dynamic, root: root}, uri) when is_binary(uri) do
+    case inside(root, uri) do
+      {:ok, _segments} -> {:ok, uri}
+      :error -> :error
+    end
+  end
+
+  def manifest_uri(%Skill{resources: resources, root: root}, uri) when is_binary(uri) do
+    cond do
+      Enum.any?(resources, &(&1.uri == uri)) ->
+        {:ok, uri}
+
+      match?({:ok, _segments}, inside(root, uri)) ->
+        {:ok, wanted} = inside(root, uri)
+
+        Enum.find_value(resources, :error, fn %{uri: listed} ->
+          if inside(root, listed) == {:ok, wanted}, do: {:ok, listed}
+        end)
+
+      true ->
+        :error
+    end
+  end
+
+  def manifest_uri(%Skill{}, _uri), do: :error
+
+  @doc """
   Resolves a relative reference in a skill, such as `references/GUIDE.md`,
   against the skill's root.
 
-  Returns `:error` for a reference that is absolute, has a scheme, or leaves
-  the skill's directory.
+  The reference may be percent-encoded, as in a Markdown link; a `#fragment`
+  is ignored. The result is percent-encoded the way `load/2` encodes file
+  names. To read the file from a skill another server published, pass the
+  result through `manifest_uri/2`, as `Arbor.MCP.Client.read_skill_file/4`
+  does.
+
+  Returns `:error` for a reference that is absolute, has a scheme or a query,
+  or leaves the skill's directory.
   """
   @spec resolve(Skill.t(), String.t()) :: {:ok, String.t()} | :error
   def resolve(%Skill{root: root}, reference) when is_binary(reference) do
-    with false <- String.starts_with?(reference, "/"),
-         false <- String.contains?(reference, ["://", "\\", "?", "#"]),
-         {:ok, segments} <- relative_segments(String.split(reference, "/"), []) do
-      {:ok, Enum.join([root | segments], "/")}
+    [reference | _fragment] = String.split(reference, "#", parts: 2)
+
+    with true <- String.valid?(reference),
+         false <- String.starts_with?(reference, "/"),
+         false <- Regex.match?(~r/\A[A-Za-z][A-Za-z0-9+.-]*:/, reference),
+         false <- String.contains?(reference, ["?", "\\"]),
+         {:ok, raw} <- relative_segments(String.split(reference, "/"), []),
+         {:ok, segments} <- decode_segments(raw) do
+      {:ok, Enum.join([root | Enum.map(segments, &encode_segment/1)], "/")}
     else
       _other -> :error
     end
   end
+
+  def resolve(%Skill{}, _reference), do: :error
 
   defp relative_segments([], [_ | _] = acc), do: {:ok, Enum.reverse(acc)}
   defp relative_segments([], []), do: :error
@@ -366,6 +428,64 @@ defmodule Arbor.MCP.Skills do
   defp relative_segments([".." | _rest], []), do: :error
   defp relative_segments([".." | rest], [_ | acc]), do: relative_segments(rest, acc)
   defp relative_segments([segment | rest], acc), do: relative_segments(rest, [segment | acc])
+
+  # The decoded path segments of `uri` below `root`, or :error unless `uri`
+  # names something strictly inside that directory. A prefix match alone is
+  # not enough: `root/../x`, `root/%2e%2e/x` and `root/a?b` all start with
+  # the root.
+  defp inside(root, uri) do
+    prefix = root <> "/"
+
+    if String.starts_with?(uri, prefix) and not String.contains?(uri, ["?", "#"]) do
+      uri
+      |> binary_part(byte_size(prefix), byte_size(uri) - byte_size(prefix))
+      |> String.split("/")
+      |> decode_segments()
+    else
+      :error
+    end
+  end
+
+  defp decode_segments(segments) do
+    Enum.reduce_while(segments, {:ok, []}, fn segment, {:ok, acc} ->
+      case decode_segment(segment) do
+        {:ok, decoded} -> {:cont, {:ok, [decoded | acc]}}
+        :error -> {:halt, :error}
+      end
+    end)
+    |> case do
+      {:ok, decoded} -> {:ok, Enum.reverse(decoded)}
+      :error -> :error
+    end
+  end
+
+  defp decode_segment(segment) do
+    with {:ok, decoded} <- percent_decode(segment, <<>>),
+         true <- String.valid?(decoded),
+         false <- decoded in ["", ".", ".."],
+         false <- String.contains?(decoded, ["/", "\\"]),
+         false <- String.match?(decoded, ~r/[\x00-\x1F\x7F]/) do
+      {:ok, decoded}
+    else
+      _invalid -> :error
+    end
+  end
+
+  defp percent_decode(<<>>, acc), do: {:ok, acc}
+
+  defp percent_decode(<<?%, high, low, rest::binary>>, acc) do
+    case Base.decode16(<<high, low>>, case: :mixed) do
+      {:ok, byte} -> percent_decode(rest, acc <> byte)
+      :error -> :error
+    end
+  end
+
+  defp percent_decode(<<?%, _rest::binary>>, _acc), do: :error
+
+  defp percent_decode(<<byte, rest::binary>>, acc),
+    do: percent_decode(rest, <<acc::binary, byte>>)
+
+  defp encode_segment(segment), do: URI.encode(segment, &URI.char_unreserved?/1)
 
   defp verify_frontmatter(%Skill{uri: uri, frontmatter: expected}, uri, content) do
     with {:ok, actual} <- Frontmatter.parse(content) do
@@ -380,10 +500,25 @@ defmodule Arbor.MCP.Skills do
   defp entry_root(uri) do
     suffix = "/" <> @skill_md
 
-    if String.ends_with?(uri, suffix) and byte_size(uri) > byte_size(suffix) do
-      {:ok, binary_part(uri, 0, byte_size(uri) - byte_size(suffix))}
+    with true <- String.ends_with?(uri, suffix) and byte_size(uri) > byte_size(suffix),
+         root = binary_part(uri, 0, byte_size(uri) - byte_size(suffix)),
+         :ok <- valid_root(root) do
+      {:ok, root}
     else
-      {:error, {:invalid_entry, "uri must be the URI of a SKILL.md"}}
+      _invalid -> {:error, {:invalid_entry, "uri must be the URI of a SKILL.md"}}
+    end
+  end
+
+  # scheme://segment(/segment)*, with no query, fragment, empty or dot
+  # segment, however it is percent-encoded.
+  defp valid_root(root) do
+    with [scheme, path] <- String.split(root, "://", parts: 2),
+         true <- Regex.match?(~r/\A[A-Za-z][A-Za-z0-9+.-]*\z/, scheme),
+         false <- String.contains?(path, ["?", "#"]),
+         {:ok, _segments} <- decode_segments(String.split(path, "/")) do
+      :ok
+    else
+      _invalid -> :error
     end
   end
 
@@ -418,7 +553,7 @@ defmodule Arbor.MCP.Skills do
 
   defp entry_resource(%{"uri" => uri, "digest" => digest, "size" => size}, root)
        when is_binary(uri) and is_binary(digest) and is_integer(size) and size >= 0 do
-    if String.starts_with?(uri, root <> "/") and Regex.match?(@digest_pattern, digest),
+    if match?({:ok, _segments}, inside(root, uri)) and Regex.match?(@digest_pattern, digest),
       do: %{uri: uri, digest: digest, size: size},
       else: :error
   end
@@ -445,7 +580,7 @@ defmodule Arbor.MCP.Skills do
         last = root |> String.split("/") |> List.last()
 
         cond do
-          not Regex.match?(~r{\A[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\s]+(/[^/?#\s]+)*\z}, root) ->
+          valid_root(root) != :ok ->
             {:error, {:invalid_root_uri, root}}
 
           last != name ->
@@ -479,8 +614,7 @@ defmodule Arbor.MCP.Skills do
     Enum.reduce_while(files, {:ok, []}, fn {path, content}, {:ok, acc} ->
       with {:ok, segments} <- path_segments(path),
            true <- is_binary(content) || {:error, {:invalid_content, path}} do
-        encoded =
-          Enum.map_join(segments, "/", &URI.encode(&1, fn c -> URI.char_unreserved?(c) end))
+        encoded = Enum.map_join(segments, "/", &encode_segment/1)
 
         file = %{
           uri: root <> "/" <> encoded,
@@ -501,7 +635,8 @@ defmodule Arbor.MCP.Skills do
   defp path_segments(path) when is_binary(path) do
     segments = String.split(path, "/")
 
-    if String.valid?(path) and path != "" and not String.contains?(path, ["\\", <<0>>]) and
+    if String.valid?(path) and path != "" and not String.contains?(path, "\\") and
+         not String.match?(path, ~r/[\x00-\x1F\x7F]/) and
          Enum.all?(segments, &(&1 not in ["", ".", ".."])),
        do: {:ok, segments},
        else: {:error, {:invalid_path, path}}
@@ -531,21 +666,54 @@ defmodule Arbor.MCP.Skills do
 
   # Reading a directory
 
-  defp tag({:ok, _paths} = ok, _directory), do: ok
   defp tag({:error, reason}, directory), do: {:error, {directory, reason}}
+  defp tag(ok, _directory), do: ok
 
-  defp walk(directory, relative, exclude) do
+  # A file may not also be a directory: `a` beside `a/b`.
+  defp no_path_conflicts(files) do
+    paths = MapSet.new(Map.keys(files))
+
+    conflict =
+      Enum.find(paths, fn path ->
+        path
+        |> String.split("/")
+        |> Enum.drop(-1)
+        |> Enum.scan(&(&2 <> "/" <> &1))
+        |> Enum.any?(&MapSet.member?(paths, &1))
+      end)
+
+    if conflict, do: {:error, {:invalid_path, conflict}}, else: :ok
+  end
+
+  # The directory itself must be a directory, not a link to one.
+  defp real_directory(directory) do
+    case File.lstat(directory) do
+      {:ok, %File.Stat{type: :directory}} -> :ok
+      {:ok, %File.Stat{type: :symlink}} -> {:error, {:symlink, directory}}
+      {:ok, %File.Stat{}} -> {:error, {:file_error, directory, :enotdir}}
+      {:error, reason} -> {:error, {:file_error, directory, reason}}
+    end
+  end
+
+  # Every regular file under `directory`, as {relative path, size}, sorted.
+  # `links` says what a symbolic link does: :refuse fails, :skip leaves it out.
+  defp walk(directory, exclude, links) do
+    case walk_directory(directory, "", exclude, links, []) do
+      {:ok, found} -> {:ok, Enum.sort(found)}
+      error -> error
+    end
+  end
+
+  defp walk_directory(directory, relative, exclude, links, found) do
     absolute = if relative == "", do: directory, else: Path.join(directory, relative)
 
     case File.ls(absolute) do
       {:ok, names} ->
-        names
-        |> Enum.sort()
-        |> Enum.reduce_while({:ok, []}, fn name, {:ok, acc} ->
+        Enum.reduce_while(names, {:ok, found}, fn name, {:ok, found} ->
           path = if relative == "", do: name, else: relative <> "/" <> name
 
-          case walk_entry(directory, path, exclude) do
-            {:ok, paths} -> {:cont, {:ok, acc ++ paths}}
+          case walk_entry(directory, path, exclude, links, found) do
+            {:ok, found} -> {:cont, {:ok, found}}
             error -> {:halt, error}
           end
         end)
@@ -555,30 +723,60 @@ defmodule Arbor.MCP.Skills do
     end
   end
 
-  defp walk_entry(directory, path, exclude) do
+  defp walk_entry(directory, path, exclude, links, found) do
     absolute = Path.join(directory, path)
 
     if Enum.any?(exclude, &Regex.match?(&1, path)) do
-      {:ok, []}
+      {:ok, found}
     else
       case File.lstat(absolute) do
-        {:ok, %File.Stat{type: :directory}} -> walk(directory, path, exclude)
-        {:ok, %File.Stat{type: :regular}} -> {:ok, [path]}
-        {:ok, %File.Stat{type: :symlink}} -> {:error, {:symlink, path}}
-        {:ok, %File.Stat{}} -> {:error, {:invalid_path, path}}
-        {:error, reason} -> {:error, {:file_error, absolute, reason}}
+        {:ok, %File.Stat{type: :directory}} ->
+          walk_directory(directory, path, exclude, links, found)
+
+        {:ok, %File.Stat{type: :regular, size: size}} ->
+          {:ok, [{path, size} | found]}
+
+        {:ok, %File.Stat{type: :symlink}} when links == :skip ->
+          {:ok, found}
+
+        {:ok, %File.Stat{type: :symlink}} ->
+          {:error, {:symlink, path}}
+
+        {:ok, %File.Stat{}} when links == :skip ->
+          {:ok, found}
+
+        {:ok, %File.Stat{}} ->
+          {:error, {:invalid_path, path}}
+
+        {:error, reason} ->
+          {:error, {:file_error, absolute, reason}}
       end
     end
   end
 
-  defp read_files(directory, paths) do
-    Enum.reduce_while(paths, {:ok, %{}}, fn path, {:ok, acc} ->
-      absolute = Path.join(directory, path)
+  # The limits are checked against the sizes on disk before anything is
+  # read, so an oversized directory costs no memory.
+  defp read_files(directory, found, enforce_limits) do
+    paths = Enum.map(found, &elem(&1, 0))
+    count = length(found)
+    total = found |> Enum.map(&elem(&1, 1)) |> Enum.sum()
 
-      case File.read(absolute) do
-        {:ok, content} -> {:cont, {:ok, Map.put(acc, path, content)}}
-        {:error, reason} -> {:halt, {:error, {:file_error, absolute, reason}}}
-      end
-    end)
+    cond do
+      enforce_limits and count > Extension.max_resources() ->
+        {:error, {:too_many_resources, count}}
+
+      enforce_limits and total > Extension.max_total_bytes() ->
+        {:error, {:too_large, total}}
+
+      true ->
+        Enum.reduce_while(paths, {:ok, %{}}, fn path, {:ok, acc} ->
+          absolute = Path.join(directory, path)
+
+          case File.read(absolute) do
+            {:ok, content} -> {:cont, {:ok, Map.put(acc, path, content)}}
+            {:error, reason} -> {:halt, {:error, {:file_error, absolute, reason}}}
+          end
+        end)
+    end
   end
 end

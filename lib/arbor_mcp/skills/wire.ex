@@ -8,9 +8,18 @@ defmodule Arbor.MCP.Skills.Wire do
   alias Arbor.MCP.Skills.{Extension, Skill}
 
   @doc false
-  # A handler may return a %Skill{} or an entry map it built itself.
+  # A handler may return a %Skill{} or an entry map it built itself. The
+  # map's keys become strings here, so the frontmatter's own keys are not
+  # later rewritten as protocol fields.
   def entry(%Skill{} = skill), do: Skills.entry(skill)
+  def entry(%{} = entry), do: stringify(entry)
   def entry(entry), do: entry
+
+  defp stringify(%{} = map) when not is_struct(map),
+    do: Map.new(map, fn {key, value} -> {to_string(key), stringify(value)} end)
+
+  defp stringify(list) when is_list(list), do: Enum.map(list, &stringify/1)
+  defp stringify(value), do: value
 
   @doc false
   # Valid UTF-8 travels as text: its JSON form decodes to the same bytes the
@@ -48,15 +57,15 @@ defmodule Arbor.MCP.Skills.Wire do
   def encode_cursor(_kind, nil), do: nil
 
   def encode_cursor(kind, position),
-    do: Base.url_encode64("#{kind}:#{position}", padding: false)
+    do: Base.url_encode64("arbor-#{kind}:#{position}", padding: false)
 
   @doc false
-  # {:ok, nil} for a first page, {:ok, position} for a cursor this server
-  # issued for `kind`, :error for anything else.
+  # {:ok, nil} for no cursor, {:ok, position} for a cursor this server issued
+  # for `kind`, :error for anything else.
   def decode_cursor(_kind, nil), do: {:ok, nil}
 
   def decode_cursor(kind, cursor) when is_binary(cursor) do
-    prefix = "#{kind}:"
+    prefix = "arbor-#{kind}:"
 
     with {:ok, decoded} <- Base.url_decode64(cursor, padding: false),
          true <- String.starts_with?(decoded, prefix) do
@@ -69,6 +78,8 @@ defmodule Arbor.MCP.Skills.Wire do
 
   def decode_cursor(_kind, _cursor), do: :error
 
+  defp cursor_position(:skills, "start"), do: {:ok, :start}
+
   defp cursor_position(:skills, position) do
     case Integer.parse(position) do
       {seq, ""} -> {:ok, seq}
@@ -76,5 +87,6 @@ defmodule Arbor.MCP.Skills.Wire do
     end
   end
 
+  defp cursor_position(:directory, ""), do: :error
   defp cursor_position(:directory, position), do: {:ok, position}
 end

@@ -794,7 +794,8 @@ defmodule Arbor.MCP.Server.Handler do
   A handler needs this callback only for skills it serves itself, such as
   generated ones whose `resources` is `"dynamic"`. Skills added with
   `Arbor.MCP.Server.add_skill/3` are listed without it, after the handler's
-  last page. Exporting `c:handle_get_skill/2` declares the extension;
+  last page. Exporting `c:handle_get_skill/2` declares the extension, and
+  this callback is ignored without it;
   `use Arbor.MCP.Server.Handler` defines no default for these callbacks.
   """
   @callback handle_list_skills(cursor :: String.t() | nil, state()) ::
@@ -820,10 +821,12 @@ defmodule Arbor.MCP.Server.Handler do
   returns the direct children of the directory resource at `uri`.
 
   Files carry their resource metadata; a subdirectory is a resource whose
-  `mimeType` is `inode/directory`. Exporting this callback declares
-  `directoryRead`. The server lists the directories of skills added with
-  `Arbor.MCP.Server.add_skill/3` before calling it. For a URI that is not a
-  directory, return a `-32602` protocol error.
+  `mimeType` is `inode/directory`. A handler that exports
+  `c:handle_get_skill/2` declares `directoryRead` by exporting this callback
+  too, and must then list every directory of the skills it serves. The server
+  lists the directories of skills added with `Arbor.MCP.Server.add_skill/3`
+  before calling it. For a URI that is not a directory, return a `-32602`
+  protocol error.
   """
   @callback handle_read_resource_directory(
               uri :: String.t(),

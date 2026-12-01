@@ -5,14 +5,26 @@ defmodule Arbor.MCP.Skills.Frontmatter do
   The Skills extension publishes a skill's frontmatter as a JSON object and
   requires hosts to compare it, field by field, with the frontmatter of the
   `SKILL.md` they fetch. Both sides therefore parse the same way: this module
-  reads the YAML block, turns every map key into a string, and rejects values
-  JSON cannot carry.
+  reads the YAML block with the YAML 1.2 core schema and rejects values JSON
+  cannot carry.
 
-  Parsing needs the optional `:yaml_elixir` dependency. Without it,
-  `parse/1` returns `{:error, :yaml_unavailable}`.
+  A `SKILL.md` comes from a server the host may not trust, so the block is
+  read strictly. It is refused when it is over 64 KiB, uses anchors or
+  aliases, repeats a key, or has a key that is not a string.
+
+  Parsing needs the optional `:yamerl` dependency, which `:yaml_elixir` also
+  brings in. Without it, `parse/1` returns `{:error, :yaml_unavailable}`.
   """
 
-  @compile {:no_warn_undefined, YamlElixir}
+  @compile {:no_warn_undefined, [:yamerl_constr, :yamerl_parser]}
+
+  @max_bytes 65_536
+  @yamerl_options [
+    :str_node_as_binary,
+    detailed_constr: true,
+    keep_duplicate_keys: true,
+    schema: :core
+  ]
 
   @max_name_length 64
   @max_description_length 1024
@@ -21,11 +33,16 @@ defmodule Arbor.MCP.Skills.Frontmatter do
   @type t :: %{required(String.t()) => term()}
   @type error ::
           :yaml_unavailable
+          | :invalid_utf8
           | :missing_frontmatter
           | :unterminated_frontmatter
+          | :frontmatter_too_large
+          | :yaml_alias_not_allowed
           | {:invalid_yaml, String.t()}
           | :frontmatter_not_a_mapping
           | {:unsupported_value, [String.t()]}
+          | {:unsupported_key, [String.t()]}
+          | {:duplicate_key, [String.t()]}
           | {:missing_field, String.t()}
           | {:invalid_name, term()}
           | {:invalid_description, term()}
@@ -38,9 +55,9 @@ defmodule Arbor.MCP.Skills.Frontmatter do
   """
   @spec parse(binary()) :: {:ok, t()} | {:error, error()}
   def parse(skill_md) when is_binary(skill_md) do
-    with {:ok, yaml} <- split(skill_md),
-         {:ok, parsed} <- read_yaml(yaml),
-         {:ok, frontmatter} <- normalize(parsed, []),
+    with true <- String.valid?(skill_md) || {:error, :invalid_utf8},
+         {:ok, yaml} <- split(skill_md),
+         {:ok, frontmatter} <- read_yaml(yaml),
          :ok <- validate(frontmatter) do
       {:ok, frontmatter}
     end
@@ -87,14 +104,14 @@ defmodule Arbor.MCP.Skills.Frontmatter do
     if differing == [], do: :ok, else: {:error, {:frontmatter_mismatch, differing}}
   end
 
-  def compare(_left, _right), do: {:error, {:frontmatter_mismatch, []}}
+  def compare(_left, _right), do: {:error, {:frontmatter_mismatch, ["(not a mapping)"]}}
 
   # The frontmatter is the block between a first line of `---` and the next
   # line of `---`. A byte-order mark before the first line is tolerated.
   defp split(skill_md) do
     case String.split(strip_bom(skill_md), ~r/\r?\n/, parts: 2) do
       [first, rest] ->
-        if String.trim_trailing(first) == "---",
+        if Regex.match?(~r/\A---[ \t]*\z/, first),
           do: close(rest),
           else: {:error, :missing_frontmatter}
 
@@ -105,6 +122,7 @@ defmodule Arbor.MCP.Skills.Frontmatter do
 
   defp close(rest) do
     case Regex.run(~r/(?:\A|\r?\n)---[ \t]*(?:\r?\n|\z)/, rest, return: :index) do
+      [{start, _length}] when start > @max_bytes -> {:error, :frontmatter_too_large}
       [{start, _length}] -> {:ok, binary_part(rest, 0, start)}
       nil -> {:error, :unterminated_frontmatter}
     end
@@ -113,40 +131,79 @@ defmodule Arbor.MCP.Skills.Frontmatter do
   defp strip_bom(<<0xEF, 0xBB, 0xBF, rest::binary>>), do: rest
   defp strip_bom(text), do: text
 
+  # The YAML comes from a server the host has not yet decided to trust, so it
+  # is read strictly: the YAML 1.2 core schema, no anchors or aliases (which
+  # allow a small document to describe an enormous one), no duplicate keys
+  # (which let the file say something the published entry does not), and
+  # only string keys.
   defp read_yaml(yaml) do
-    if Code.ensure_loaded?(YamlElixir) do
-      case YamlElixir.read_from_string(yaml) do
-        {:ok, %{} = parsed} -> {:ok, parsed}
-        {:ok, _other} -> {:error, :frontmatter_not_a_mapping}
-        {:error, error} -> {:error, {:invalid_yaml, Exception.message(error)}}
+    if Code.ensure_loaded?(:yamerl_constr) do
+      {:ok, _started} = Application.ensure_all_started(:yamerl)
+
+      with :ok <- refuse_aliases(yaml) do
+        case :yamerl_constr.string(yaml, @yamerl_options) do
+          [{:yamerl_doc, {:yamerl_map, _mod, _tag, _loc, _pairs} = root}] -> convert(root, [])
+          _other -> {:error, :frontmatter_not_a_mapping}
+        end
       end
     else
       {:error, :yaml_unavailable}
     end
-  rescue
-    exception -> {:error, {:invalid_yaml, Exception.message(exception)}}
   catch
+    {:yamerl_exception, errors} -> {:error, {:invalid_yaml, yamerl_message(errors)}}
     _kind, reason -> {:error, {:invalid_yaml, inspect(reason)}}
   end
 
-  # JSON object keys are strings, and JSON has no NaN, infinity or atoms
-  # other than true, false and null.
-  defp normalize(%{} = map, path) when not is_struct(map) do
-    Enum.reduce_while(map, {:ok, %{}}, fn {key, value}, {:ok, acc} ->
-      key = key_string(key)
+  defp refuse_aliases(yaml) do
+    key = {__MODULE__, :alias}
 
-      case normalize(value, [key | path]) do
-        {:ok, value} -> {:cont, {:ok, Map.put(acc, key, value)}}
+    try do
+      :yamerl_parser.string(yaml,
+        token_fun: fn token ->
+          if is_tuple(token) and elem(token, 0) in [:yamerl_anchor, :yamerl_alias],
+            do: Process.put(key, true)
+
+          :ok
+        end
+      )
+
+      if Process.get(key), do: {:error, :yaml_alias_not_allowed}, else: :ok
+    after
+      Process.delete(key)
+    end
+  end
+
+  defp yamerl_message([error | _rest]) when is_tuple(error) and tuple_size(error) > 2 do
+    case elem(error, 2) do
+      text when is_list(text) -> List.to_string(text)
+      text when is_binary(text) -> text
+      _other -> "malformed YAML"
+    end
+  rescue
+    _error -> "malformed YAML"
+  end
+
+  defp yamerl_message(_errors), do: "malformed YAML"
+
+  # JSON object keys are strings, and JSON has no NaN, infinity, timestamps
+  # or other YAML types.
+  defp convert({:yamerl_map, _mod, _tag, _loc, pairs}, path) do
+    Enum.reduce_while(pairs, {:ok, %{}}, fn {key, value}, {:ok, acc} ->
+      with {:ok, key} <- convert_key(key, path),
+           :ok <- unique(acc, key, path),
+           {:ok, value} <- convert(value, [key | path]) do
+        {:cont, {:ok, Map.put(acc, key, value)}}
+      else
         error -> {:halt, error}
       end
     end)
   end
 
-  defp normalize(list, path) when is_list(list) do
-    list
+  defp convert({:yamerl_seq, _mod, _tag, _loc, items, _count}, path) do
+    items
     |> Enum.with_index()
-    |> Enum.reduce_while({:ok, []}, fn {value, index}, {:ok, acc} ->
-      case normalize(value, [Integer.to_string(index) | path]) do
+    |> Enum.reduce_while({:ok, []}, fn {item, index}, {:ok, acc} ->
+      case convert(item, [Integer.to_string(index) | path]) do
         {:ok, value} -> {:cont, {:ok, [value | acc]}}
         error -> {:halt, error}
       end
@@ -157,26 +214,37 @@ defmodule Arbor.MCP.Skills.Frontmatter do
     end
   end
 
-  defp normalize(value, path) when is_binary(value) do
-    if String.valid?(value), do: {:ok, value}, else: unsupported(path)
+  defp convert({:yamerl_str, _mod, _tag, _loc, text}, path) when is_binary(text) do
+    if String.valid?(text), do: {:ok, text}, else: unsupported(path)
   end
 
-  defp normalize(value, _path)
-       when is_integer(value) or is_float(value) or is_boolean(value) or is_nil(value),
-       do: {:ok, value}
+  defp convert({:yamerl_int, _mod, _tag, _loc, value}, _path) when is_integer(value),
+    do: {:ok, value}
 
-  defp normalize(_value, path), do: unsupported(path)
+  defp convert({:yamerl_float, _mod, _tag, _loc, value}, _path) when is_float(value),
+    do: {:ok, value}
+
+  defp convert({:yamerl_bool, _mod, _tag, _loc, value}, _path) when is_boolean(value),
+    do: {:ok, value}
+
+  defp convert({:yamerl_null, _mod, _tag, _loc}, _path), do: {:ok, nil}
+  defp convert(_node, path), do: unsupported(path)
+
+  defp convert_key({:yamerl_str, _mod, _tag, _loc, text}, _path) when is_binary(text),
+    do: {:ok, text}
+
+  defp convert_key(_key, path), do: {:error, {:unsupported_key, Enum.reverse(path)}}
+
+  defp unique(acc, key, path) do
+    if is_map_key(acc, key),
+      do: {:error, {:duplicate_key, Enum.reverse([key | path])}},
+      else: :ok
+  end
 
   defp unsupported(path), do: {:error, {:unsupported_value, Enum.reverse(path)}}
 
-  defp key_string(key) when is_binary(key), do: key
-  defp key_string(key) when is_atom(key) and not is_nil(key), do: Atom.to_string(key)
-  defp key_string(key) when is_integer(key), do: Integer.to_string(key)
-  defp key_string(key) when is_float(key), do: Float.to_string(key)
-  defp key_string(key), do: inspect(key)
-
   defp stringify(%{} = map) when not is_struct(map),
-    do: Map.new(map, fn {key, value} -> {key_string(key), stringify(value)} end)
+    do: Map.new(map, fn {key, value} -> {to_string(key), stringify(value)} end)
 
   defp stringify(list) when is_list(list), do: Enum.map(list, &stringify/1)
   defp stringify(value), do: value
