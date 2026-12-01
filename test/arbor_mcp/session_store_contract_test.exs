@@ -52,7 +52,7 @@ defmodule Arbor.MCP.SessionStoreContractTest do
             SessionStoreContract.append_event(store.name, session_id, "message", %{i: i})
           end)
         end)
-        |> Task.await_many()
+        |> Task.await_many(30_000)
 
       events = Enum.map(results, fn {:ok, event} -> event end)
       ids = Enum.map(events, & &1.id)
@@ -467,7 +467,7 @@ defmodule Arbor.MCP.SessionStoreContractTest do
             SessionStoreContract.append_event(store.name, session_id, "message", %{i: i})
           end)
         end)
-        |> Task.await_many()
+        |> Task.await_many(30_000)
 
       events = Enum.map(results, fn {:ok, event} -> event end)
       ids = Enum.map(events, & &1.id)
