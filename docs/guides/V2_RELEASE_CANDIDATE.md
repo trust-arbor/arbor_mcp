@@ -6,7 +6,7 @@ tags remain available:
 
 | Package | Replacement candidate | First stable target |
 | --- | --- | --- |
-| ArborMCP (`arbor_mcp`) | `2.0.0-rc.8` | `2.0.0` |
+| ArborMCP (`arbor_mcp`) | `2.0.0-rc.9` | `2.0.0` |
 | ArborRPC (`arbor_rpc`) | `1.0.0-rc.5` | `1.0.0` |
 | ArborACP (`arbor_acp`) | `1.0.0-rc.6` | `1.0.0` |
 | ArborACP adapters (`arbor_acp_adapters`) | `1.0.0-rc.6` | `1.0.0` |
@@ -24,7 +24,7 @@ needed for protocol output encoding and is independent of the Elixir version.
 For an MCP application, replace `ex_mcp` with:
 
 ```elixir
-{:arbor_mcp, "== 2.0.0-rc.8"}
+{:arbor_mcp, "== 2.0.0-rc.9"}
 ```
 
 ACP applications use `{:arbor_acp, "== 1.0.0-rc.6"}`. Add
@@ -135,6 +135,15 @@ published in November 2026, and `mix hex.audit` passes with no exceptions. It
 requires ArborRPC `~> 1.0.0-rc.5`, which no longer stops a stdio child whose
 pipe stays busy with large writes and holds back a fast child instead of
 failing when its output queue fills.
+
+ArborMCP `2.0.0-rc.9` replaces `2.0.0-rc.8`. It adds the MCP Skills extension
+(`io.modelcontextprotocol/skills`, beta) for servers and clients: a server
+publishes Agent Skills directories with `Arbor.MCP.Server.add_skill/3`, and a
+client lists them and reads their files verified against each skill's
+manifest. Nothing else changes, and its ArborRPC requirement is unchanged. The
+embedding Host still owns approval and loading a skill into a model's context;
+see the [Skills guide](../MCP_SKILLS.md). Reading `SKILL.md` frontmatter needs
+the new optional dependency `{:yamerl, "~> 0.10"}`.
 
 ArborACP and adapters `1.0.0-rc.6` track ACP TypeScript SDK 2.12.0 with no
 change to the v1 wire behaviour, and add the optional `fork_session/3` adapter
