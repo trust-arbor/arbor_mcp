@@ -6,7 +6,7 @@ features of the implementation, not new MCP protocol capabilities or claims
 that no other SDK provides them. For wire-level coverage, see the
 [MCP feature matrix](https://github.com/trust-arbor/arbor_mcp/blob/master/docs/MCP_COVERAGE_MATRIX.md).
 Its [extensions section](https://github.com/trust-arbor/arbor_mcp/blob/master/docs/MCP_COVERAGE_MATRIX.md#mcp-extensions)
-lists Apps, Tasks and the two Auth profiles separately from core MCP, including their
+lists Apps, Skills, Tasks and the two Auth profiles separately from core MCP, including their
 supported roles, tests and remaining limits.
 
 The library is on the v2 release-candidate line. Supported APIs are listed in
@@ -54,6 +54,17 @@ for the local self-contained HTML profile. Both are qualified against the
 pinned SDK and Chromium. The embedding Host owns sandboxing, visibility
 enforcement and consent; ArborMCP supplies the server authoring APIs, not a
 browser Host. See the [Apps guide](MCP_APPS.md).
+
+## Skills over MCP
+
+`Arbor.MCP.Skills` loads Agent Skills directories and
+`Arbor.MCP.Server.add_skill/3` serves them with the Skills extension
+(`io.modelcontextprotocol/skills`): the server lists each skill with a
+complete manifest, serves its files as resources and lists its directories.
+`Arbor.MCP.Client` lists and gets skills and returns a file only after
+checking it against the manifest. Both roles are tested against the official
+TypeScript SDK. The embedding Host owns approval, origin tagging and loading
+a skill into a model's context. See the [Skills guide](MCP_SKILLS.md).
 
 ## Server authoring and application integration
 

@@ -441,6 +441,49 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
     end
   end
 
+  describe "over Streamable HTTP" do
+    alias Arbor.MCP.HttpPlug
+    alias Arbor.MCP.Test.RuntimeHTTPFixture
+
+    test "a modern client lists, gets, reads and browses skills" do
+      runtime = RuntimeHTTPFixture.start(Plain)
+      :ok = Server.add_skill(runtime, review())
+      opts = [runtime: runtime, path: "/mcp", protocol_mode: :modern_only]
+
+      listener =
+        start_supervised!(
+          {Bandit, plug: {HttpPlug, opts}, ip: {127, 0, 0, 1}, port: 0, startup_log: false}
+        )
+
+      {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+
+      {:ok, client} =
+        Client.start_link(
+          transport: :http,
+          url: "http://127.0.0.1:#{port}/mcp",
+          protocol_mode: :modern_only,
+          use_sse: false,
+          security: %{origin: nil},
+          health_check_interval: nil,
+          reconnect: false
+        )
+
+      assert {:ok, %{skills: [%Skill{} = skill], invalid: []}} = Client.list_skills(client)
+      assert {:ok, ^skill} = Client.get_skill(client, skill.uri)
+
+      for %{uri: uri} <- skill.resources do
+        assert {:ok, content} = Client.read_skill_file(client, skill, uri)
+        assert Skills.digest(content) == Enum.find(skill.resources, &(&1.uri == uri)).digest
+      end
+
+      assert {:ok, %{resources: [_md, _assets, _references]}} =
+               Client.read_resource_directory(client, skill.root)
+
+      assert {:error, %{"code" => -32602}} =
+               Client.get_skill(client, "skill://missing/SKILL.md")
+    end
+  end
+
   describe "a server that misbehaves" do
     defmodule Wrong do
       @moduledoc false

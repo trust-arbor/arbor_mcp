@@ -86,7 +86,7 @@ above records their subsequent corrections.
 | Authorization | [`15ca394`](https://github.com/modelcontextprotocol/ext-auth/tree/15ca394e00a66434520b9ade26294999295a43ae) | Reviewed for recorded scope; direct profiles and adopted inherited sections have scoped requirement dispositions. Contract, independent-fixture and SDK evidence remain separate from inventory completeness and host duties. |
 | Tasks | [`b3d28ac`](https://github.com/modelcontextprotocol/ext-tasks/tree/b3d28aceaa6d49f5f92258e3d06b61ad6f111e84) | Reviewed after T1–T5 corrections; documented finite store and node-lifetime limits. Prose/schema dispositions and named client/server HTTP lifecycle evidence are now recorded in the requirements register. Independent Tasks SDK interop remains unqualified; polling/persistence/UI policy belongs to hosts. |
 | Apps | [`cf599cc`](https://github.com/modelcontextprotocol/ext-apps/tree/cf599cc462406accc90ec3ca7879e3a22a9fc2a8) | Reviewed: stable server authoring helpers and official-SDK View example; HTTP/stdio SDK and Chromium qualification. Host duties are explicit in the requirements tracker. |
-| Skills | [`649f7ae`](https://github.com/modelcontextprotocol/ext-skills/tree/649f7aee87d631ac4d1fdd3b12eef0c6264fdb3a) | Reviewed: Skills transport methods and host loading semantics are not implemented. |
+| Skills | [`c040fe2`](https://github.com/modelcontextprotocol/ext-skills/tree/c040fe23ec084fbb540390f994a50c8c75e72f7b) | Reviewed: server and client methods, manifests, verified reads and directory reads are implemented, with TypeScript SDK interop in both directions. Host approval, origin and loading duties are explicit non-goals. |
 | Server Cards | [`526201b`](https://github.com/modelcontextprotocol/ext-server-card/tree/526201bbc80231daa40ffcdecfc9da4e54e5dc93) | Reviewed: card publication and discovery are not implemented. |
 | Experimental file uploads | [`e4b12c9`](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/tree/e4b12c99aa01ef16a53c3c99a620c7da38b292fd) | Reviewed: repository is an incubation placeholder; no protocol adopted. |
 | Experimental filesystems | [`6a61117`](https://github.com/modelcontextprotocol/experimental-ext-filesystems/tree/6a61117ab2a2e21e90546c3a28cc081b9761dc64) | Reviewed: problem statements, no filesystem extension adopted. |
@@ -187,10 +187,17 @@ responsibilities.
   compatibility is claimed. See the [Apps guide](MCP_APPS.md).
 - **Skills.** The [canonical beta specification][skills-spec] adds `skills/list`,
   `skills/get` and optional `resources/directory/read`, plus manifests, content
-  verification, per-origin identity and host approval/loading rules. These are
-  not implemented. Packaged UsageRules and ordinary resource reads do not
-  implement Skills over MCP. The adjacent `skills.md` is a redirect stub;
-  `skills.mdx` is the reviewed specification.
+  verification, per-origin identity and host approval/loading rules.
+  `Arbor.MCP.Skills` loads and validates skills, `Arbor.MCP.Server.add_skill/3`
+  and three optional Handler callbacks serve them, and `Arbor.MCP.Client` lists,
+  gets, browses and verifies them. The messages are validated against the
+  published schema, and the official TypeScript SDK 2.4.0 implementation is
+  exercised in both directions over the same skill directory. Approval,
+  origin tagging, name-collision handling, permission and code-execution
+  gates and cache protection belong to the embedding Host and are not
+  implemented. The specification text is unchanged from the previously
+  reviewed `649f7ae`; the newer revision adds the schema. See the
+  [Skills guide](MCP_SKILLS.md).
 - **Server Cards.** The [repository schema][cards-schema] describes static
   remote connectivity metadata and a recommended `GET <mcp-url>/server-card`
   location, separate from `server/discover`. ArborMCP supplies neither a card
@@ -261,7 +268,7 @@ and qualification limits recorded above. No additional optional protocol is enab
 [auth-full]: https://github.com/trust-arbor/arbor_mcp/blob/5ea3884cb8f3941a354b1c65b40176dc8bbaa429/lib/arbor_mcp/authorization/full_oauth_flow.ex
 [auth-enterprise-helper]: https://github.com/trust-arbor/arbor_mcp/blob/5ea3884cb8f3941a354b1c65b40176dc8bbaa429/lib/arbor_mcp/authorization/enterprise_flow.ex
 [apps-spec]: https://github.com/modelcontextprotocol/ext-apps/blob/cf599cc462406accc90ec3ca7879e3a22a9fc2a8/specification/2026-01-26/apps.mdx
-[skills-spec]: https://github.com/modelcontextprotocol/ext-skills/blob/649f7aee87d631ac4d1fdd3b12eef0c6264fdb3a/specification/beta/skills.mdx
+[skills-spec]: https://github.com/modelcontextprotocol/ext-skills/blob/c040fe23ec084fbb540390f994a50c8c75e72f7b/specification/beta/skills.mdx
 [cards-schema]: https://github.com/modelcontextprotocol/ext-server-card/blob/526201bbc80231daa40ffcdecfc9da4e54e5dc93/schema.ts
 [interceptors-spec]: https://github.com/modelcontextprotocol/experimental-ext-interceptors/blob/07c89a24879eb2231e2afb72942643ebc8dfe485/docs/sep.md
 [annotations-readme]: https://github.com/modelcontextprotocol/experimental-ext-tool-annotations/blob/fecace78a9552f70ba735d750fc3c4b190e20429/README.md

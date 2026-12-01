@@ -561,6 +561,9 @@ jobs:
     - name: Run modern Arbor.MCP HTTP client to everything server tests
       run: mix test --only interop_everything_modern
 
+    - name: Run Skills extension tests against the TypeScript SDK
+      run: mix test --only interop_skills
+
     - name: Run Auth SDK interop and independent verifying peers
       run: |
         npm ci --prefix test/interop --ignore-scripts --no-audit --no-fund

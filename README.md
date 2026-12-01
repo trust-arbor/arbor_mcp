@@ -26,6 +26,9 @@ Alongside MCP protocol support, ArborMCP provides:
   [official-SDK calculator View](https://github.com/trust-arbor/arbor_mcp/tree/master/examples/mcp_apps), with text fallback, SDK
   interoperability and Chromium tests. A [Phoenix LiveView host](https://github.com/trust-arbor/arbor_mcp/tree/master/examples/mcp_apps/phoenix_host)
   demonstrates native forwarding and a separate-origin sandbox. [Apps guide](docs/MCP_APPS.md).
+- **Skills over MCP:** serve Agent Skills directories with the Skills
+  extension, and list, fetch and verify them from a client; tested against the
+  official TypeScript SDK in both directions. [Skills guide](docs/MCP_SKILLS.md).
 - **Forwarding and embedded proxies:** manual MRTR, per-request capabilities,
   per-call progress targets and caller-exit cancellation for application-owned
   forwarding handlers.

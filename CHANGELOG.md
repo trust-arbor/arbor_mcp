@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Skills over MCP: the `io.modelcontextprotocol/skills` extension for MCP
+  `2026-07-28`, tracking its beta specification. See `docs/MCP_SKILLS.md`.
+  - `Arbor.MCP.Skills.load/2`, `load_all/2` and `new/2` build skills from
+    Agent Skills directories or in-memory files, checking the `SKILL.md`
+    frontmatter, the naming rules and the 512-file and 16 MiB limits.
+  - `Arbor.MCP.Server.add_skill/3` and `remove_skill/2` serve them:
+    `skills/list`, `skills/get`, `resources/directory/read`, and each file
+    through `resources/read`. The server declares the extension once a skill
+    is added. Three optional Handler callbacks (`handle_list_skills/2`,
+    `handle_get_skill/2`, `handle_read_resource_directory/3`) serve skills a
+    handler generates, including `"dynamic"` ones.
+  - `Arbor.MCP.Client.list_skills/2`, `get_skill/3` and
+    `read_resource_directory/3`, and `read_skill_file/4`, which returns a file
+    only if it is in the skill's manifest and matches its size and digest
+    and, for `SKILL.md`, the published frontmatter.
+  - Approval, origin tagging, name-collision handling, permission and
+    code-execution gates and cache protection remain the embedding Host's.
+  - Parsing `SKILL.md` frontmatter needs the new optional dependency
+    `{:yaml_elixir, "~> 2.12"}`.
+  - The new methods use the existing `mcp:resources:list` and
+    `mcp:resources:get` scopes.
+
 ## [2.0.0-rc.8] — 2026-11-29
 
 ### Added
