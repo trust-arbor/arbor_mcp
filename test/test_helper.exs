@@ -112,7 +112,11 @@ end
 
 ExUnit.configure(exclude: default_exclusions)
 
-ExUnit.start(capture_log: true)
+# assert_receive returns as soon as its message arrives, so this bounds only
+# a failure. ExUnit's default of 100ms was too short for a loaded CI runner:
+# messages that were on their way arrived late and failed unrelated runs.
+# refute_receive keeps its 100ms default, which every such assertion waits out.
+ExUnit.start(capture_log: true, assert_receive_timeout: 2_000)
 
 # No mocking library is used. Tests rely on lightweight in-process test
 # transports (`transport: :test`), hand-written stub modules injected via
