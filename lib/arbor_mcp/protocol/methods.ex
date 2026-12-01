@@ -34,6 +34,9 @@ defmodule Arbor.MCP.Protocol.Methods do
     resources/list
     resources/templates/list
     resources/read
+    resources/directory/read
+    skills/get
+    skills/list
     subscriptions/listen
     tasks/cancel
     tasks/get
@@ -156,6 +159,11 @@ defmodule Arbor.MCP.Protocol.Methods do
        request_processor: :process_server_discover
      }},
     {"subscriptions/listen", @v20260728, @v20260728, :request, %{}},
+    # Skills extension (io.modelcontextprotocol/skills).
+    {"skills/list", @v20260728, @v20260728, :request, %{server_dispatch: :skills_list}},
+    {"skills/get", @v20260728, @v20260728, :request, %{server_dispatch: :skills_get}},
+    {"resources/directory/read", @v20260728, @v20260728, :request,
+     %{server_dispatch: :resource_directory_read}},
     {"notifications/initialized", @v2024, nil, :notification,
      %{request_processor: :process_initialized_notification}},
     {"notifications/tools/list_changed", @v2024, nil, :notification, %{}},

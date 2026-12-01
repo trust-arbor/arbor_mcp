@@ -402,6 +402,10 @@ defmodule Arbor.MCP.Internal.MessageValidator do
              method in ["tasks/get", "tasks/result", "tasks/cancel"],
       do: require_nonempty_string(params, "taskId")
 
+  def validate_method_params(method, params)
+      when is_map(params) and method in ["skills/get", "resources/directory/read"],
+      do: require_nonempty_string(params, "uri")
+
   def validate_method_params("logging/setLevel", params) when is_map(params),
     do: validate_log_level(params)
 

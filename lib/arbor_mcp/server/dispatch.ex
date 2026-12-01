@@ -51,6 +51,8 @@ defmodule Arbor.MCP.Server.Dispatch do
   alias Arbor.MCP.Server.DSL.Matcher
   alias Arbor.MCP.Server.Internal.DSLArguments
   alias Arbor.MCP.Server.Runtime.{CallbackContext, Deadline}
+  alias Arbor.MCP.Skills.Extension, as: SkillsExtension
+  alias Arbor.MCP.Skills.Wire, as: SkillWire
   alias Arbor.MCP.Transport.HTTP.ToolHeaders
   alias Arbor.RPC.JSONRPC
 
@@ -315,7 +317,10 @@ defmodule Arbor.MCP.Server.Dispatch do
     result =
       Discover.build(
         handler_server_info(ctx.module) || %{},
-        ctx.module |> handler_capabilities() |> with_registered_capabilities(),
+        ctx.module
+        |> handler_capabilities()
+        |> with_registered_capabilities()
+        |> with_skills_capability(ctx.module),
         protocol_mode: Keyword.get(ctx.dispatch_opts, :protocol_mode) || protocol_mode(state),
         instructions:
           Keyword.get(ctx.dispatch_opts, :instructions) || state_value(state, :instructions) ||
@@ -396,9 +401,7 @@ defmodule Arbor.MCP.Server.Dispatch do
         callback_result(ctx, result, "Read resource error", state, on_ok)
 
       :error ->
-        ctx
-        |> call(:handle_read_resource, [uri, state], "Read resource error", state, on_ok: on_ok)
-        |> unless_served(ctx)
+        read_unregistered_resource(ctx, uri, state, on_ok)
     end
   end
 
@@ -492,6 +495,92 @@ defmodule Arbor.MCP.Server.Dispatch do
     paginated(ctx, :handle_task_list, args, "tasks", "Task list error", state)
   end
 
+  # Skills extension (io.modelcontextprotocol/skills). Skills added with
+  # Server.add_skill/3 are answered from the registry; a handler serves its
+  # own through the optional callbacks.
+  defp do_dispatch("skills/list", ctx, state) do
+    registry = Registry.current()
+
+    cond do
+      exported?(ctx.module, :handle_list_skills, 2) ->
+        listed = registry |> Registry.entries(:skill) |> Enum.filter(& &1.listed)
+
+        ctx
+        |> paginated(
+          :handle_list_skills,
+          [cursor(ctx), state],
+          "skills",
+          "List skills error",
+          state
+        )
+        |> skill_entries()
+        |> merge_registered(listed, "skills")
+
+      skills_served?(ctx) ->
+        registered_skills(ctx, registry, state)
+
+      true ->
+        {:response, method_not_found(ctx.id, ctx.method), state}
+    end
+  end
+
+  defp do_dispatch("skills/get", ctx, state) do
+    uri = Map.get(ctx.params, "uri")
+
+    case Registry.lookup(Registry.current(), :skill, uri) do
+      {:ok, entry} ->
+        {:response, JSONRPC.response(ctx.id, %{"skill" => entry.definition}), state}
+
+      :error ->
+        cond do
+          exported?(ctx.module, :handle_get_skill, 2) ->
+            call(ctx, :handle_get_skill, [uri, state], "Get skill error", state,
+              on_ok: &%{"skill" => SkillWire.entry(&1)}
+            )
+
+          skills_served?(ctx) ->
+            {:response, invalid_params(ctx.id, "No skill is served at #{uri}"), state}
+
+          true ->
+            {:response, method_not_found(ctx.id, ctx.method), state}
+        end
+    end
+  end
+
+  defp do_dispatch("resources/directory/read", ctx, state) do
+    uri = Map.get(ctx.params, "uri")
+    registry = Registry.current()
+
+    case Registry.skill_directory(registry, uri) do
+      {:ok, children} ->
+        registered_directory(ctx, children, state)
+
+      :not_a_directory ->
+        {:response, invalid_params(ctx.id, "#{uri} is not a directory resource"), state}
+
+      :error ->
+        cond do
+          exported?(ctx.module, :handle_read_resource_directory, 3) ->
+            args = [uri, cursor(ctx), state]
+
+            paginated(
+              ctx,
+              :handle_read_resource_directory,
+              args,
+              "resources",
+              "Read directory error",
+              state
+            )
+
+          Registry.any?(registry, :skill) ->
+            {:response, invalid_params(ctx.id, "#{uri} is not a directory resource"), state}
+
+          true ->
+            {:response, method_not_found(ctx.id, ctx.method), state}
+        end
+    end
+  end
+
   defp do_dispatch("notifications/elicitation/complete", ctx, state) do
     elicitation_id = Map.get(ctx.params, "elicitationId", "")
 
@@ -512,6 +601,87 @@ defmodule Arbor.MCP.Server.Dispatch do
     else
       # Unknown notification: nothing to answer.
       {:notification, state}
+    end
+  end
+
+  @skills_page_size 100
+  @directory_page_size 500
+
+  defp skills_served?(ctx) do
+    Registry.any?(Registry.current(), :skill) or exported?(ctx.module, :handle_get_skill, 2) or
+      exported?(ctx.module, :handle_list_skills, 2)
+  end
+
+  defp registered_skills(ctx, registry, state) do
+    case SkillWire.decode_cursor(:skills, cursor(ctx)) do
+      {:ok, after_seq} ->
+        {page, next} = Registry.skills_page(registry, after_seq, @skills_page_size)
+        entries = Enum.map(page, & &1.definition)
+
+        result =
+          ResultNormalizer.paginated("skills", entries, SkillWire.encode_cursor(:skills, next))
+
+        {:response, JSONRPC.response(ctx.id, result), state}
+
+      :error ->
+        {:response, invalid_params(ctx.id, "Invalid cursor"), state}
+    end
+  end
+
+  defp registered_directory(ctx, children, state) do
+    case SkillWire.decode_cursor(:directory, cursor(ctx)) do
+      {:ok, after_uri} ->
+        {page, next} = SkillWire.children_page(children, after_uri, @directory_page_size)
+        resources = Enum.map(page, &SkillWire.child/1)
+        cursor = SkillWire.encode_cursor(:directory, next)
+        result = ResultNormalizer.paginated("resources", resources, cursor)
+        {:response, JSONRPC.response(ctx.id, result), state}
+
+      :error ->
+        {:response, invalid_params(ctx.id, "Invalid cursor"), state}
+    end
+  end
+
+  # A handler may list %Arbor.MCP.Skills.Skill{} structs or entry maps.
+  defp skill_entries({:response, %{"result" => %{"skills" => skills} = result} = response, state})
+       when is_list(skills) do
+    skills = Enum.map(skills, &SkillWire.entry/1)
+    {:response, %{response | "result" => %{result | "skills" => skills}}, state}
+  end
+
+  defp skill_entries(other), do: other
+
+  # A file of a skill added with Server.add_skill/3 is served from the
+  # registry; anything else is the handler's.
+  defp read_unregistered_resource(ctx, uri, state, on_ok) do
+    case Registry.skill_file(Registry.current(), uri) do
+      {:ok, file} ->
+        callback_result(ctx, {:ok, SkillWire.contents(file)}, "Read resource error", state, on_ok)
+
+      :error ->
+        ctx
+        |> call(:handle_read_resource, [uri, state], "Read resource error", state, on_ok: on_ok)
+        |> unless_served(ctx)
+    end
+  end
+
+  defp invalid_params(id, message),
+    do: JSONRPC.error(id, ErrorCodes.invalid_params(), message)
+
+  # The Skills extension is declared for skills in the registry, which the
+  # server can also list by directory, and for a handler that serves its own.
+  defp with_skills_capability(capabilities, module) do
+    cond do
+      Registry.any?(Registry.current(), :skill) ->
+        SkillsExtension.put_capability(capabilities, directory_read: true)
+
+      exported?(module, :handle_get_skill, 2) ->
+        SkillsExtension.put_capability(capabilities,
+          directory_read: exported?(module, :handle_read_resource_directory, 3)
+        )
+
+      true ->
+        capabilities
     end
   end
 
@@ -662,7 +832,12 @@ defmodule Arbor.MCP.Server.Dispatch do
   defp unless_served(result, _ctx), do: result
 
   # What the server advertises, as server/discover reports it.
-  defp served(ctx), do: ctx.module |> handler_capabilities() |> with_registered_capabilities()
+  defp served(ctx) do
+    ctx.module
+    |> handler_capabilities()
+    |> with_registered_capabilities()
+    |> with_skills_capability(ctx.module)
+  end
 
   defp cursor(ctx), do: Map.get(ctx.params, "cursor")
 
@@ -1094,6 +1269,15 @@ defmodule Arbor.MCP.Server.Dispatch do
       acc = ResultNormalizer.stringify_keys(acc)
       Map.update(acc, key, %{"listChanged" => true}, &Map.put(&1, "listChanged", true))
     end)
+    |> with_skill_files(registry)
+  end
+
+  # Skill files are readable as resources in every era, so a server with
+  # registered skills serves the resources capability.
+  defp with_skill_files(capabilities, registry) do
+    if Registry.any?(registry, :skill),
+      do: capabilities |> ResultNormalizer.stringify_keys() |> Map.put_new("resources", %{}),
+      else: capabilities
   end
 
   defp validate_tool_header_entries(entries, name, arguments, opts, state) do

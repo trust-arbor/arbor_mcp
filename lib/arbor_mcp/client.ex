@@ -63,6 +63,7 @@ defmodule Arbor.MCP.Client do
   alias Arbor.MCP.Transport.HTTP.LegacySSE
 
   alias Arbor.MCP.Client.Operations.{Prompts, Resources, Tasks, Tools}
+  alias Arbor.MCP.Client.Operations.Skills, as: SkillOperations
 
   alias Arbor.MCP.Internal.{
     Headers,
@@ -901,6 +902,78 @@ defmodule Arbor.MCP.Client do
   def read_resource(client, uri, opts) when is_list(opts) do
     Resources.read_resource(client, uri, opts)
   end
+
+  @doc """
+  Lists the skills a server publishes with the Skills extension
+  (`io.modelcontextprotocol/skills`, MCP 2026-07-28).
+
+  Returns one page:
+
+    * `:skills` - `Arbor.MCP.Skills.Skill` structs, each a complete manifest
+    * `:invalid` - entries the specification forbids loading, as
+      `%{entry: entry, reason: reason}`
+    * `:next_cursor` - pass as `:cursor` for the next page, or `nil`
+    * `:ttl_ms`, `:cache_scope` - the server's freshness hints
+
+  A listing may be empty or partial, so its absence of a skill proves
+  nothing: `get_skill/3` answers for any skill the server serves. Returns
+  `{:error, :skills_not_supported}` without a request when the server did not
+  declare the extension. Takes `:cursor` and `:timeout`.
+  """
+  @spec list_skills(t(), keyword()) ::
+          {:ok, SkillOperations.listing()} | {:error, term()}
+  def list_skills(client, opts \\ []) when is_list(opts), do: SkillOperations.list(client, opts)
+
+  @doc """
+  Gets the entry for one skill by the URI of its `SKILL.md`.
+
+  The result is a point-in-time manifest. Call it again to refresh a skill's
+  digests, for example after `read_skill_file/4` reports a mismatch. A server
+  answers `-32602` for a URI it serves no skill at.
+  """
+  @spec get_skill(t(), String.t(), keyword()) ::
+          {:ok, Arbor.MCP.Skills.Skill.t()} | {:error, term()}
+  def get_skill(client, uri, opts \\ []) when is_binary(uri) and is_list(opts),
+    do: SkillOperations.get(client, uri, opts)
+
+  @doc """
+  Reads one file of a skill with `resources/read` and verifies it against the
+  skill's manifest, returning its bytes.
+
+  The file must be listed in the manifest, match its size and SHA-256 digest
+  and, for the `SKILL.md`, carry the frontmatter the entry published; see
+  `Arbor.MCP.Skills.verify_file/3`. Otherwise the content is not returned and
+  the error says why, such as `{:not_in_manifest, uri}` or
+  `{:digest_mismatch, uri}`. Refresh the skill with `get_skill/3` and treat
+  it as changed.
+
+  Files are fetched one at a time, when needed. Reading a file does not load
+  the skill into a model's context; that, and any approval, is the host's.
+  """
+  @spec read_skill_file(t(), Arbor.MCP.Skills.Skill.t(), String.t(), keyword()) ::
+          {:ok, binary()} | {:error, term()}
+  def read_skill_file(client, %Arbor.MCP.Skills.Skill{} = skill, uri, opts \\ [])
+      when is_binary(uri) and is_list(opts),
+      do: SkillOperations.read_file(client, skill, uri, opts)
+
+  @doc """
+  Lists the direct children of a directory resource with
+  `resources/directory/read`, such as a skill's root or its `templates`
+  directory. Directory URIs have no trailing slash.
+
+  Returns one page: `:resources` (a subdirectory has the `mimeType`
+  `inode/directory`), `:next_cursor`, `:ttl_ms` and `:cache_scope`. The
+  request is sent only to a server that declared `directoryRead`; otherwise
+  the result is `{:error, :directory_read_not_supported}`.
+
+  A directory listing is a live view. It never extends a skill's manifest:
+  a file it shows that the manifest lacks is refused by `read_skill_file/4`
+  until the skill is refreshed with `get_skill/3`.
+  """
+  @spec read_resource_directory(t(), String.t(), keyword()) ::
+          {:ok, SkillOperations.directory()} | {:error, term()}
+  def read_resource_directory(client, uri, opts \\ []) when is_binary(uri) and is_list(opts),
+    do: SkillOperations.read_directory(client, uri, opts)
 
   @doc """
   Subscribes to notifications for a resource.

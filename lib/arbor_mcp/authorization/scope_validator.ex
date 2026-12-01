@@ -214,6 +214,15 @@ defmodule Arbor.MCP.Authorization.ScopeValidator do
     do: ["mcp:resources:list"]
 
   defp default_scope_mapping(%{"method" => "resources/read"}), do: ["mcp:resources:get"]
+
+  # Skills are served as resources, so the Skills extension's methods need
+  # the resource scopes and no scopes of their own.
+  defp default_scope_mapping(%{"method" => "skills/list"}), do: ["mcp:resources:list"]
+  defp default_scope_mapping(%{"method" => "skills/get"}), do: ["mcp:resources:get"]
+
+  defp default_scope_mapping(%{"method" => "resources/directory/read"}),
+    do: ["mcp:resources:list"]
+
   defp default_scope_mapping(%{"method" => "resources/get"}), do: ["mcp:resources:get"]
   defp default_scope_mapping(%{"method" => "resources/create"}), do: ["mcp:resources:create"]
   defp default_scope_mapping(%{"method" => "resources/update"}), do: ["mcp:resources:update"]

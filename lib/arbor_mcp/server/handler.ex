@@ -782,6 +782,58 @@ defmodule Arbor.MCP.Server.Handler do
   @callback handle_elicitation_complete(elicitation_id :: String.t(), state()) ::
               {:ok, state()} | {:error, any(), state()}
 
+  @doc """
+  Handles a `skills/list` request of the Skills extension
+  (`io.modelcontextprotocol/skills`, MCP 2026-07-28).
+
+  Returns one page of the skills the handler serves, as
+  `Arbor.MCP.Skills.Skill` structs or entry maps. An entry is atomic: a
+  skill's `resources` are never split across pages. The listing may be empty
+  or partial, since `c:handle_get_skill/2` answers for every skill by URI.
+
+  A handler needs this callback only for skills it serves itself, such as
+  generated ones whose `resources` is `"dynamic"`. Skills added with
+  `Arbor.MCP.Server.add_skill/3` are listed without it, after the handler's
+  last page. Exporting `c:handle_get_skill/2` declares the extension;
+  `use Arbor.MCP.Server.Handler` defines no default for these callbacks.
+  """
+  @callback handle_list_skills(cursor :: String.t() | nil, state()) ::
+              {:ok, skills :: [Arbor.MCP.Skills.Skill.t() | map()],
+               next_cursor :: String.t() | nil, state()}
+              | {:ok, skills :: [Arbor.MCP.Skills.Skill.t() | map()], state()}
+              | {:error, any(), state()}
+
+  @doc """
+  Handles a `skills/get` request of the Skills extension: returns the entry
+  for the skill whose `SKILL.md` has `uri`.
+
+  The server answers for skills added with `Arbor.MCP.Server.add_skill/3`
+  before calling this. For a URI the handler does not serve, return
+  `{:error, Arbor.MCP.Error.protocol_error(-32602, "No skill is served at " <> uri), state}`.
+  The handler serves the files of its skills from `c:handle_read_resource/2`.
+  """
+  @callback handle_get_skill(uri :: String.t(), state()) ::
+              {:ok, Arbor.MCP.Skills.Skill.t() | map(), state()} | {:error, any(), state()}
+
+  @doc """
+  Handles a `resources/directory/read` request of the Skills extension:
+  returns the direct children of the directory resource at `uri`.
+
+  Files carry their resource metadata; a subdirectory is a resource whose
+  `mimeType` is `inode/directory`. Exporting this callback declares
+  `directoryRead`. The server lists the directories of skills added with
+  `Arbor.MCP.Server.add_skill/3` before calling it. For a URI that is not a
+  directory, return a `-32602` protocol error.
+  """
+  @callback handle_read_resource_directory(
+              uri :: String.t(),
+              cursor :: String.t() | nil,
+              state()
+            ) ::
+              {:ok, resources :: [map()], next_cursor :: String.t() | nil, state()}
+              | {:ok, resources :: [map()], state()}
+              | {:error, any(), state()}
+
   # `init/1` and `terminate/2` are intentionally NOT declared as callbacks here.
   # Handlers run inside a GenServer, so those names belong to `GenServer`;
   # declaring them on this behaviour too makes every module that implements both
@@ -790,7 +842,8 @@ defmodule Arbor.MCP.Server.Handler do
   # with `@impl GenServer` (or omit `@impl`), not `@impl true`.
 
   # Optional callbacks. __using__ provides defaults for all of them except
-  # handle_get_tool/2, whose absence keeps the tools/list walk.
+  # handle_get_tool/2, whose absence keeps the tools/list walk, and the three
+  # Skills callbacks, whose presence declares the extension.
   @optional_callbacks [
     handle_get_tool: 2,
     handle_list_resources: 2,
@@ -810,7 +863,10 @@ defmodule Arbor.MCP.Server.Handler do
     handle_task_list: 2,
     handle_task_cancel: 2,
     handle_task_update: 3,
-    handle_elicitation_complete: 2
+    handle_elicitation_complete: 2,
+    handle_list_skills: 2,
+    handle_get_skill: 2,
+    handle_read_resource_directory: 3
   ]
 
   defmacro __using__(opts) do

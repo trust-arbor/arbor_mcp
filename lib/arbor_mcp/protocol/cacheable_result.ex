@@ -20,6 +20,11 @@ defmodule Arbor.MCP.Protocol.CacheableResult do
     resources/read
   )
 
+  # CacheableResult implementors defined by extensions rather than the core
+  # schema: the Skills extension's three results.
+  @extension_cacheable_methods ~w(skills/list skills/get resources/directory/read)
+  @all_cacheable_methods @cacheable_methods ++ @extension_cacheable_methods
+
   @type result_kind :: :complete | :input_required | {:extension, String.t()}
   @type validation_error ::
           :missing_ttl_ms
@@ -32,13 +37,16 @@ defmodule Arbor.MCP.Protocol.CacheableResult do
   @spec methods() :: [String.t()]
   def methods, do: @cacheable_methods
 
-  @doc "Returns whether a method has a cacheable complete result in MCP 2026-07-28."
+  @doc """
+  Returns whether a method has a cacheable complete result in MCP 2026-07-28,
+  including the methods of the Skills extension.
+  """
   @spec cacheable_method?(term()) :: boolean()
-  def cacheable_method?(method), do: method in @cacheable_methods
+  def cacheable_method?(method), do: method in @all_cacheable_methods
 
   @doc "Validates cache hints for a classified modern result."
   @spec validate(term(), result_kind(), map()) :: :ok | {:error, validation_error()}
-  def validate(method, :complete, result) when method in @cacheable_methods do
+  def validate(method, :complete, result) when method in @all_cacheable_methods do
     with {:ok, ttl_ms} <- fetch(result, "ttlMs", :ttlMs, :missing_ttl_ms),
          :ok <- validate_ttl_ms(ttl_ms),
          {:ok, cache_scope} <-
@@ -47,7 +55,7 @@ defmodule Arbor.MCP.Protocol.CacheableResult do
     end
   end
 
-  def validate(method, _kind, result) when method in @cacheable_methods do
+  def validate(method, _kind, result) when method in @all_cacheable_methods do
     if cache_hints_present?(result), do: {:error, :cache_hints_not_allowed}, else: :ok
   end
 
