@@ -3,7 +3,7 @@
     "tasks-status-notifications": "Pinned upstream stub awaiting subscriptions/listen rewrite. Not qualified notification coverage."
   },
   "execution": {
-    "arrays": 13,
+    "arrays": 16,
     "checks": [
       {
         "count": 3,
@@ -33,6 +33,216 @@
       {
         "count": 6,
         "id": "prm-pathbased-requested",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-authority-reg-name",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-capability-commits-to-methods",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-capability-declaration-inline",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-capability-directory-read-flag",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-capability-empty-object",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-capability-requires-resources",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-directory-read-invalid-params",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-directory-read-method-registered",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-directory-read-pagination",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-directory-read-result-resources-shape",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-directory-read-subdir-mimetype",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-entry-frontmatter-identical",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-entry-frontmatter-required",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-entry-resources-required",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-entry-uri-matches-frontmatter-name",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-entry-uri-required",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-final-segment-equals-name",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-limit-resources-per-skill",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-limit-total-size",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-meta-prefix",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-metadata-reserved-prefix",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-name-naming-rules",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-names-should-be-unique",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-resources-complete",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-resources-digest-format",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-resources-size-required",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-resources-uri-within-skill",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-skill-uri-scheme",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-skillmd-frontmatter",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-skillmd-metadata-description",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-skillmd-metadata-name",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-skillmd-mimetype",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-skillmd-required",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-skills-get-cache-attributes",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-skills-get-entry-shape",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-skills-get-implemented",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-skills-get-no-cursor",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-skills-get-unknown-uri-invalid-params",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-skills-list-cache-attributes",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-skills-list-entry-atomic",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-skills-list-implemented",
+        "status": "SUCCESS"
+      },
+      {
+        "count": 1,
+        "id": "sep-2640-skills-list-pagination",
         "status": "SUCCESS"
       },
       {
@@ -226,14 +436,14 @@
         "status": "SUCCESS"
       },
       {
-        "count": 9,
+        "count": 12,
         "id": "wire-schema-valid",
         "status": "SUCCESS"
       }
     ]
   },
   "harness": "@modelcontextprotocol/conformance@0.2.0-alpha.12",
-  "notes": "Manually reviewed execution inventory, 2026-11-01. Informational traces are not assertion passes. Changes require reviewed baseline PR; no update mode is provided.",
+  "notes": "Manually reviewed execution inventory, 2026-11-01; Skills (sep-2640) scenarios added and reviewed 2026-12-01. Informational traces are not assertion passes. Changes require reviewed baseline PR; no update mode is provided.",
   "protocol": "2026-07-28",
   "version": 1
 }

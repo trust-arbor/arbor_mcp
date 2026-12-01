@@ -101,9 +101,12 @@ again; `remove_skill/2` withdraws a skill.
 A file URI has one content on a server. Skills may share files, as a nested
 skill shares its files with the skill around it, so a change to a shared file
 must replace every skill that publishes it in one `add_skills/3` call.
-Replacing only one returns `{:error, {:uri_conflict, uri}}`. A skill's file
-is served from the skill even if a resource or resource template is
-registered for the same URI.
+Replacing only one returns `{:error, {:uri_conflict, uri}}`.
+
+A skill's file and a resource added with `add_resource/3` cannot share a URI
+either: whichever is added second is refused with the same error. A resource
+template may match a skill file's URI; the file is still served from the
+skill.
 
 Only files are served. An empty directory on disk is not part of a skill and
 is not listed.
@@ -169,7 +172,12 @@ page.
   to a token that holds only `mcp:resources:list`. A deployment that wants to
   grant skills separately can require its own scopes for these methods with
   a custom scope mapper.
-- **Resource lists.** Skill files are not added to `resources/list`.
+- **Resource lists.** Skill files are not added to `resources/list` unless
+  asked. `add_skill(server, skill, list_resource: true)` lists the skill's
+  `SKILL.md` there, with the frontmatter's `name` and `description` as the
+  specification recommends, so a client without the extension can find it.
+  Clients are notified when that changes the resource list, including when a
+  later call without the option removes the entry.
 
 ## Using skills from a client
 
@@ -187,9 +195,9 @@ Each skill is an `Arbor.MCP.Skills.Skill` with its `:uri`, `:frontmatter` and
 `:resources`, the complete manifest. The four client functions send nothing
 to a server that did not declare the extension, and return
 `{:error, :skills_not_supported}`. JSON-RPC and transport errors come back as
-`Arbor.MCP.Error` structs. These requests never use the client's response
-cache, and a server that answers one by asking for input (elicitation,
-sampling or roots) is refused, not answered.
+`Arbor.MCP.Error` structs. A server that answers one of these requests by
+asking for input (elicitation, sampling or roots) is refused, not answered,
+and the client's handlers are not run.
 
 - `Arbor.MCP.Client.list_skills/2` returns one page. Entries the specification
   forbids loading, such as one with no `resources`, come back under `:invalid`
@@ -200,9 +208,10 @@ sampling or roots) is refused, not answered.
   and for the `SKILL.md` the frontmatter equals the entry's. A file the
   manifest does not list is refused without a request. For a dynamic skill,
   which has no manifest, only the URI's place inside the skill's directory
-  and the `SKILL.md` frontmatter are checked. The file always comes from the
-  server, not the response cache; a host caches verified content itself, by
-  digest.
+  and the `SKILL.md` frontmatter are checked. The read uses the client's
+  response cache as any resource read does. A copy from the cache that fails
+  verification may only be stale, so it is fetched once more from the server,
+  within the caller's timeout, before the failure is returned.
 - `Arbor.MCP.Client.get_skill/3` also returns the server's `:ttl_ms` and
   `:cache_scope` hints for the entry.
 - `Arbor.MCP.Client.read_resource_directory/3` lists a directory on a server
@@ -260,6 +269,12 @@ every file an ArborMCP server serves, and the ArborMCP client verifies every
 file the SDK serves. The results and errors an ArborMCP server sends are also
 validated against the JSON schema the extension publishes.
 
-Other hosts and servers are not tested. The specification is beta, and
-ArborMCP makes no claim about the official conformance suite's Skills
-scenarios.
+The official conformance harness (`@modelcontextprotocol/conformance`
+`0.2.0-alpha.12`) has three Skills scenarios, all for servers:
+`sep-2640-skills-enumeration`, `sep-2640-skills-manifest` and
+`sep-2640-skills-directory`. An ArborMCP server passes all three with no
+warnings or skips, and CI runs them with the other extension scenarios
+(`./scripts/conformance.sh extensions`). That harness version has no Skills
+scenarios for clients.
+
+Other hosts and servers are not tested, and the specification is beta.

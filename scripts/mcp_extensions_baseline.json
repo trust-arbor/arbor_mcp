@@ -71,7 +71,7 @@
     },
     "modelcontextprotocol/ext-skills": {
       "assessment": "protocol_and_verification_with_sdk_interop",
-      "notes": "Server and client methods, manifests, verified reads and directory reads are implemented and tested against the TypeScript SDK 2.4.0 in both directions. Host approval, origin and loading duties are documented and left to the embedding host. No official conformance claim.",
+      "notes": "Server and client methods, manifests, verified reads and directory reads are implemented and tested against the TypeScript SDK 2.4.0 in both directions. Host approval, origin and loading duties are documented and left to the embedding host. The official harness 0.2.0-alpha.12 Skills server scenarios pass; it has no client scenarios.",
       "review_report": "https://github.com/trust-arbor/arbor_mcp/blob/master/docs/MCP_EXTENSION_BASELINE_REVIEW.md",
       "review_status": "reviewed",
       "revision": "c040fe23ec084fbb540390f994a50c8c75e72f7b"

@@ -10,7 +10,7 @@
 #   ./scripts/conformance.sh client <scenario>  # Single client scenario
 #   ./scripts/conformance.sh all-versions       # Test ALL protocol versions
 #   ./scripts/conformance.sh modern             # Gating MCP 2026-07-28 run
-#   ./scripts/conformance.sh extensions         # Tasks + supported Auth profiles
+#   ./scripts/conformance.sh extensions         # Tasks, Skills + supported Auth profiles
 #   ./scripts/conformance.sh draft-alpha        # Non-gating future-draft exploration
 #
 # Environment variables:
@@ -335,6 +335,11 @@ run_extensions() {
     tasks-dispatch-and-envelope tasks-status-notifications
     tasks-required-task-error tasks-mrtr-composition
   )
+  # Skills (SEP-2640) is served by its own fixture, so the Tasks server's
+  # capabilities stay exactly what the Tasks scenarios negotiate.
+  local skills_scenarios=(
+    sep-2640-skills-enumeration sep-2640-skills-manifest sep-2640-skills-directory
+  )
   local client_scenarios=(
     auth/client-credentials-jwt auth/client-credentials-basic
     auth/enterprise-managed-authorization
@@ -344,6 +349,12 @@ run_extensions() {
   for scenario in "${server_scenarios[@]}"; do
     run_server_tests "$scenario" "$SPEC_VERSION" active true || exit_code=1
   done
+  local tasks_server="$SERVER_SCRIPT"
+  SERVER_SCRIPT="$PROJECT_DIR/test/conformance/skills_server.exs"
+  for scenario in "${skills_scenarios[@]}"; do
+    run_server_tests "$scenario" "$SPEC_VERSION" active true || exit_code=1
+  done
+  SERVER_SCRIPT="$tasks_server"
   for scenario in "${client_scenarios[@]}"; do
     run_client_tests "$scenario" "$SPEC_VERSION" core true || exit_code=1
   done
@@ -398,7 +409,7 @@ case "$MODE" in
     echo "  all-versions  Test conformance-supported versions through 2025-11-25"
     echo "  draft-alpha   Non-gating draft run using the alpha conformance package"
     echo "  modern        Gating server+client run for MCP 2026-07-28"
-    echo "  extensions    Explicit Tasks server + client-credentials/enterprise client scenarios"
+    echo "  extensions    Explicit Tasks and Skills server + client-credentials/enterprise client scenarios"
     echo ""
     echo "Environment:"
     echo "  CONFORMANCE_SPEC_VERSION=2025-06-18  Test a specific version"
