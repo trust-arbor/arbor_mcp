@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0-rc.9] — 2026-12-01
+
 ### Added
 
 - Skills over MCP: the `io.modelcontextprotocol/skills` extension for MCP
@@ -15,16 +17,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     Agent Skills directories or in-memory files, checking the `SKILL.md`
     frontmatter, the naming rules and the 512-file and 16 MiB limits.
   - `Arbor.MCP.Server.add_skill/3`, `add_skills/3` and `remove_skill/2` serve
-    them:
-    `skills/list`, `skills/get`, `resources/directory/read`, and each file
-    through `resources/read`. The server declares the extension once a skill
+    them: `skills/list`, `skills/get`, `resources/directory/read`, and each
+    file through `resources/read`. The server declares the extension once a skill
     is added. Three optional Handler callbacks (`handle_list_skills/2`,
     `handle_get_skill/2`, `handle_read_resource_directory/3`) serve skills a
     handler generates, including `"dynamic"` ones.
   - `Arbor.MCP.Client.list_skills/2`, `get_skill/3` and
     `read_resource_directory/3`, and `read_skill_file/4`, which returns a file
     only if it is in the skill's manifest and matches its size and digest
-    and, for `SKILL.md`, the published frontmatter.
+    and, for `SKILL.md`, the published frontmatter. A `"dynamic"` skill has
+    no manifest: its files are checked only for sitting inside the skill's
+    directory and, for `SKILL.md`, for the frontmatter.
   - `SKILL.md` frontmatter is read strictly, since it comes from a server the
     host may not trust: YAML 1.2 core schema, at most 64 KiB, string keys
     only, no repeated keys, no anchors or aliases.
@@ -34,6 +37,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `{:yamerl, "~> 0.10"}`, which `:yaml_elixir` also brings in.
   - The new methods use the existing `mcp:resources:list` and
     `mcp:resources:get` scopes.
+  - Both roles are tested against the official TypeScript SDK 2.4.0 in both
+    directions, and the server's messages against the extension's schema.
+
+### Fixed
+
+- Tests: the suite's `assert_receive` default is 2 seconds, and the session
+  store contract helper's calls have a 30-second deadline. Three tests had
+  each failed one loaded CI run on ExUnit's 100 ms and `GenServer.call`'s
+  5-second defaults.
 
 ## [2.0.0-rc.8] — 2026-11-29
 
