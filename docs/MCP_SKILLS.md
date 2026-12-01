@@ -101,9 +101,12 @@ again; `remove_skill/2` withdraws a skill.
 A file URI has one content on a server. Skills may share files, as a nested
 skill shares its files with the skill around it, so a change to a shared file
 must replace every skill that publishes it in one `add_skills/3` call.
-Replacing only one returns `{:error, {:uri_conflict, uri}}`. A skill's file
-is served from the skill even if a resource or resource template is
-registered for the same URI.
+Replacing only one returns `{:error, {:uri_conflict, uri}}`.
+
+A skill's file and a resource added with `add_resource/3` cannot share a URI
+either: whichever is added second is refused with the same error. A resource
+template may match a skill file's URI; the file is still served from the
+skill.
 
 Only files are served. An empty directory on disk is not part of a skill and
 is not listed.
@@ -173,6 +176,8 @@ page.
   asked. `add_skill(server, skill, list_resource: true)` lists the skill's
   `SKILL.md` there, with the frontmatter's `name` and `description` as the
   specification recommends, so a client without the extension can find it.
+  Clients are notified when that changes the resource list, including when a
+  later call without the option removes the entry.
 
 ## Using skills from a client
 
@@ -204,9 +209,9 @@ and the client's handlers are not run.
   manifest does not list is refused without a request. For a dynamic skill,
   which has no manifest, only the URI's place inside the skill's directory
   and the `SKILL.md` frontmatter are checked. The read uses the client's
-  response cache as any resource read does. A cacheable copy that fails
-  verification may only be stale, so it is fetched once more from the server
-  before the failure is returned.
+  response cache as any resource read does. A copy from the cache that fails
+  verification may only be stale, so it is fetched once more from the server,
+  within the caller's timeout, before the failure is returned.
 - `Arbor.MCP.Client.get_skill/3` also returns the server's `:ttl_ms` and
   `:cache_scope` hints for the entry.
 - `Arbor.MCP.Client.read_resource_directory/3` lists a directory on a server

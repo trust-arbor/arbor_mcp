@@ -1,6 +1,6 @@
 # Repo-only host for the official Skills extension scenarios (SEP-2640). It
 # serves the skill fixtures under test/fixtures/skills with the published
-# library: Arbor.MCP.Skills.load_all/2 and Arbor.MCP.Server.add_skills/3.
+# library: Arbor.MCP.Skills.load_all/2 and Arbor.MCP.Server.add_skill/3.
 unless Code.ensure_loaded?(Arbor.MCP) do
   Mix.install([
     {:arbor_mcp, path: "."},

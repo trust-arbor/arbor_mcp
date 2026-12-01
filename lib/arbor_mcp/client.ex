@@ -966,10 +966,11 @@ defmodule Arbor.MCP.Client do
   uses; the file is requested by the manifest's spelling.
 
   The read uses the client's response cache as `read_resource/3` does, and
-  takes `:cache_mode`. A cacheable copy that fails verification may only be
-  stale, so it is fetched once more from the server, and the fresh copy
-  replaces it, before a failure is returned. A result the server marked as
-  not cacheable is not fetched twice.
+  takes `:cache_mode`. A copy from the cache that fails verification may only
+  be stale, so it is fetched once more from the server, within the caller's
+  `:timeout`, and the failure is returned only if the server's own copy
+  fails too or cannot be fetched. A result that came from the server is not
+  fetched twice.
 
   A skill whose `resources` is `"dynamic"` has no manifest. Its files are not
   checked for size or digest, only that the URI is inside the skill's

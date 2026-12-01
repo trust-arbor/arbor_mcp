@@ -145,6 +145,9 @@ defmodule Arbor.MCP.Client.Internal.Request do
     # timeout (see RequestHandler.handle_request/5).
     # A forwarding request bypasses the cache whatever :cache_mode says.
     request_meta = Map.put_new(request_meta, :cache_mode, Keyword.get(opts, :cache_mode, :use))
+    # Internal: has a result served from the response cache say so (see
+    # RequestHandler.handle_request/5).
+    request_meta = Map.put(request_meta, :mark_cache_hit, opts[:mark_cache_hit] == true)
 
     progress_timeout = progress_timeout(client, opts, default_timeout)
     params = if progress_timeout, do: ensure_progress_token(params), else: params
@@ -297,11 +300,11 @@ defmodule Arbor.MCP.Client.Internal.Request do
       # still uses the response cache.
       Keyword.get(opts, :mrtr) == :refuse ->
         {:error,
-         %{
-           type: :protocol_error,
-           reason: :input_required_refused,
-           message: "#{method} was answered with input_required, which this request refuses"
-         }}
+         Error.protocol_error(
+           ErrorCodes.invalid_request(),
+           "#{method} was answered with input_required, which this request refuses",
+           %{"reason" => "input_required_refused"}
+         )}
 
       ManualMRTR.manual?(opts) ->
         manual_round(client, method, result, opts, control)

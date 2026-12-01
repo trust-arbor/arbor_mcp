@@ -89,51 +89,65 @@ defmodule Arbor.MCP.Client.Operations.Skills do
   Reads one file of a skill and verifies it against the skill's manifest.
 
   A file the skill does not contain is refused without a request. The read
-  may be answered from the client's response cache. A cacheable copy that
-  fails verification may only be stale, so it is fetched once more from the
-  server before the failure is returned.
+  may be answered from the client's response cache. A cached copy that fails
+  verification may only be stale, so it is fetched once more from the
+  server, within the caller's `:timeout`, before the failure is returned.
   """
   @spec read_file(Types.client(), Skill.t(), String.t(), Types.request_opts()) ::
           {:ok, binary()} | {:error, term()}
   def read_file(client, %Skill{} = skill, uri, opts \\ []) when is_binary(uri) do
+    started = System.monotonic_time(:millisecond)
+
     with :ok <- require_extension(client),
          {:ok, listed} <- listed(skill, uri) do
-      case fetch_verified(client, skill, listed, opts) do
-        {:stale?, _reason} ->
-          client
-          |> fetch_verified(skill, listed, Keyword.put(opts, :cache_mode, :refresh))
-          |> settle()
-
-        result ->
-          settle(result)
+      case fetch(client, skill, listed, opts) do
+        {:failed, reason, true} -> refetch(client, skill, listed, opts, started, reason)
+        {:failed, reason, false} -> {:error, reason}
+        result -> result
       end
     end
   end
 
-  # {:ok, content}, {:error, reason}, or {:stale?, reason} when the content
-  # failed verification and could have come from the response cache: the
-  # result carried a time to live, and the caller left the cache in use.
-  defp fetch_verified(client, skill, uri, opts) do
-    with {:ok, result} <- request(client, "resources/read", RequestParams.uri(uri), opts),
-         {:ok, contents} <- field(result, "contents", &is_list/1),
-         {:ok, content} <- content(contents, uri) do
-      case Skills.verify_file(skill, uri, content) do
-        :ok ->
-          {:ok, content}
+  # The cached copy failed. Only a copy the server now sends decides: if it
+  # cannot be had in the time the caller allowed, the failure stands.
+  defp refetch(client, skill, uri, opts, started, reason) do
+    elapsed = System.monotonic_time(:millisecond) - started
 
-        {:error, reason} ->
-          if cacheable?(result, opts), do: {:stale?, reason}, else: {:error, reason}
+    opts =
+      case Keyword.get(opts, :timeout) do
+        timeout when is_integer(timeout) -> Keyword.put(opts, :timeout, timeout - elapsed)
+        _default -> opts
+      end
+
+    if is_integer(opts[:timeout]) and opts[:timeout] <= 0 do
+      {:error, reason}
+    else
+      case fetch(client, skill, uri, Keyword.put(opts, :cache_mode, :refresh)) do
+        {:ok, content} -> {:ok, content}
+        {:failed, fresh_reason, _cache_hit} -> {:error, fresh_reason}
+        {:error, _not_fetched} -> {:error, reason}
       end
     end
   end
 
-  defp cacheable?(result, opts) do
-    ttl = result["ttlMs"]
-    Keyword.get(opts, :cache_mode, :use) == :use and is_integer(ttl) and ttl > 0
-  end
+  # {:ok, content}; {:error, reason} when there is no result to check; or
+  # {:failed, reason, cache_hit?} when the result does not hold the file the
+  # manifest describes.
+  defp fetch(client, skill, uri, opts) do
+    opts = Keyword.put(opts, :mark_cache_hit, true)
 
-  defp settle({:stale?, reason}), do: {:error, reason}
-  defp settle(result), do: result
+    with {:ok, result} <- request(client, "resources/read", RequestParams.uri(uri), opts) do
+      cache_hit? = Map.get(result, :cache_hit) == true
+
+      with {:ok, contents} <- field(result, "contents", &is_list/1),
+           {:ok, content} <- content(contents, uri),
+           :ok <- Skills.verify_file(skill, uri, content) do
+        {:ok, content}
+      else
+        {:error, reason} -> {:failed, reason, cache_hit?}
+      end
+    end
+  end
 
   defp listed(skill, uri) do
     case Skills.manifest_uri(skill, uri) do
@@ -213,9 +227,9 @@ defmodule Arbor.MCP.Client.Operations.Skills do
     })
   end
 
-  # A result the client itself refused: one without its cache hints, or one
-  # that asked for input.
-  defp error(%{type: :protocol_error, reason: :input_required_refused}),
+  # A result the client itself refused: one that asked for input, or one
+  # without its cache hints.
+  defp error(%Error.ProtocolError{data: %{"reason" => "input_required_refused"}}),
     do: {:invalid_result, :input_required}
 
   defp error(%{type: :protocol_error, reason: reason} = error) when not is_struct(error),

@@ -49,6 +49,13 @@ defmodule Arbor.MCP.Client.RequestHandler do
       nil ->
         case cached_result(method, params, meta, state) do
           {:ok, result} ->
+            # A caller that has to tell a cached copy from a fresh one (a
+            # verified skill file read) asks for the copy to be marked.
+            result =
+              if Map.get(meta, :mark_cache_hit) == true,
+                do: Map.put(result, :cache_hit, true),
+                else: result
+
             {:reply, {:ok, result}, state}
 
           :miss ->
@@ -1724,7 +1731,9 @@ defmodule Arbor.MCP.Client.RequestHandler do
       armed ->
         if armed, do: Process.cancel_timer(elem(armed, 0))
         ref = make_ref()
-        timer = Process.send_after(self(), {:progress_sweep, ref}, max(at - now(), 0) + 1)
+        # A request without a total limit has the longest timer Erlang allows.
+        after_ms = min(max(at - now(), 0) + 1, 4_294_967_295)
+        timer = Process.send_after(self(), {:progress_sweep, ref}, after_ms)
         Map.put(state, :progress_sweep, {timer, at, ref})
     end
   end

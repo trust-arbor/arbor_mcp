@@ -57,6 +57,7 @@ defmodule Arbor.MCP.Server.Registry do
 
     with :ok <- check_fun(kind, fun),
          {:ok, id} <- identifier(kind, definition),
+         :ok <- not_a_skill_file(registry, kind, id),
          {:ok, definition, input, output} <- schemas(kind, definition) do
       entry = %{
         kind: kind,
@@ -74,6 +75,16 @@ defmodule Arbor.MCP.Server.Registry do
   end
 
   def put(_registry, kind, _definition, _fun), do: {:error, {:invalid_definition, kind}}
+
+  # A URI is a skill's file or a resource added by hand, never both: the
+  # list entry and the bytes read would otherwise have different owners.
+  defp not_a_skill_file(registry, :resource, uri) do
+    if match?({:ok, _file}, skill_file(registry, uri)),
+      do: {:error, {:uri_conflict, uri}},
+      else: :ok
+  end
+
+  defp not_a_skill_file(_registry, _kind, _id), do: :ok
 
   @doc false
   @spec delete(:ets.tid(), kind(), String.t()) :: :ok | {:error, :not_found}
@@ -125,34 +136,38 @@ defmodule Arbor.MCP.Server.Registry do
   # two concurrent updates would otherwise each delete the other's files.
 
   @doc false
+  # Returns whether the update changed what resources/list shows.
   @spec put_skills(:ets.tid(), [Arbor.MCP.Skills.Skill.t()], keyword()) ::
-          :ok | {:error, term()}
+          {:ok, boolean()} | {:error, term()}
   def put_skills(registry, skills, opts) when is_list(skills) do
     locked(registry, fn ->
       with :ok <- each(skills, &check_skill/1),
            :ok <- distinct(skills),
            {:ok, contents} <- batch_contents(skills),
            :ok <- check_paths(registry, skills, contents),
-           :ok <- check_other_skills(registry, skills, contents) do
+           :ok <- check_other_skills(registry, skills, contents),
+           :ok <- check_resources(registry, contents) do
         write_skills(registry, skills, opts)
       end
     end)
   end
 
   @doc false
-  @spec delete_skill(:ets.tid(), String.t()) :: :ok | {:error, :not_found}
+  # Returns whether the skill's SKILL.md was listed in resources/list.
+  @spec delete_skill(:ets.tid(), String.t()) :: {:ok, boolean()} | {:error, :not_found}
   def delete_skill(registry, uri) do
     locked(registry, fn ->
       case :ets.lookup(registry, {:skill, uri}) do
         [{_key, entry}] ->
           {kept, emptied} = released(registry, for({file, _mime} <- entry.files, do: file), [uri])
-          # The skill goes first: a file may outlive its entry for a moment,
-          # but an entry never advertises a file that is already gone.
+          # The entries go first: a file may outlive them for a moment, but
+          # neither skills/get nor resources/list advertises a file that is
+          # already gone.
           :ets.delete(registry, {:skill, uri})
+          unlisted? = unlist_resource(registry, uri)
           :ets.insert(registry, kept)
           Enum.each(emptied, &:ets.delete(registry, &1))
-          unlist_resource(registry, uri)
-          :ok
+          {:ok, unlisted?}
 
         [] ->
           {:error, :not_found}
@@ -291,11 +306,38 @@ defmodule Arbor.MCP.Server.Registry do
 
     resources = if resource?, do: Enum.map(skills, &skill_resource/1), else: []
 
+    # What resources/list shows changes when a listed entry is new or
+    # described differently, or when one is dropped.
+    listed_changed? =
+      Enum.any?(resources, fn {key, entry} ->
+        case :ets.lookup(registry, key) do
+          [{^key, %{definition: definition}}] -> definition != entry.definition
+          [] -> true
+        end
+      end)
+
     {kept, emptied} = released(registry, dropped, replaced)
     :ets.insert(registry, entries ++ files ++ kept ++ resources)
     Enum.each(emptied, &:ets.delete(registry, &1))
-    unless resource?, do: Enum.each(replaced, &unlist_resource(registry, &1))
-    :ok
+
+    unlisted? =
+      not resource? and
+        replaced |> Enum.map(&unlist_resource(registry, &1)) |> Enum.any?()
+
+    {:ok, listed_changed? or unlisted?}
+  end
+
+  # A resource added by hand may not sit at the URI of a skill's file.
+  defp check_resources(registry, contents) do
+    contents
+    |> Map.keys()
+    |> each(fn uri ->
+      case :ets.lookup(registry, {:resource, uri}) do
+        [{_key, %{skill: true}}] -> :ok
+        [{_key, _by_hand}] -> {:error, {:uri_conflict, uri}}
+        [] -> :ok
+      end
+    end)
   end
 
   defp skill_row(skill, previous, listed) do
@@ -356,7 +398,13 @@ defmodule Arbor.MCP.Server.Registry do
         "description" => skill.frontmatter["description"],
         "mimeType" => skill.files[skill.uri].mime_type
       },
-      fun: fn _uri -> {:error, :not_found} end,
+      fun: fn uri ->
+        {:error,
+         Arbor.MCP.Error.protocol_error(
+           Arbor.MCP.Protocol.ErrorCodes.invalid_params(),
+           "Resource not found: #{uri}"
+         )}
+      end,
       input_schema: nil,
       output_schema: nil,
       seq: System.unique_integer([:monotonic]),
@@ -366,11 +414,11 @@ defmodule Arbor.MCP.Server.Registry do
     {{:resource, skill.uri}, entry}
   end
 
-  # Removes only a resource entry a skill listed, not one added by hand.
+  # Removes a resource entry a skill listed, and says whether there was one.
   defp unlist_resource(registry, uri) do
     case :ets.lookup(registry, {:resource, uri}) do
       [{key, %{skill: true}}] -> :ets.delete(registry, key)
-      _other -> true
+      _other -> false
     end
   end
 

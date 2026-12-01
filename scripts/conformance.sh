@@ -349,10 +349,12 @@ run_extensions() {
   for scenario in "${server_scenarios[@]}"; do
     run_server_tests "$scenario" "$SPEC_VERSION" active true || exit_code=1
   done
+  local tasks_server="$SERVER_SCRIPT"
   SERVER_SCRIPT="$PROJECT_DIR/test/conformance/skills_server.exs"
   for scenario in "${skills_scenarios[@]}"; do
     run_server_tests "$scenario" "$SPEC_VERSION" active true || exit_code=1
   done
+  SERVER_SCRIPT="$tasks_server"
   for scenario in "${client_scenarios[@]}"; do
     run_client_tests "$scenario" "$SPEC_VERSION" core true || exit_code=1
   done
