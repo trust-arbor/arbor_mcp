@@ -466,9 +466,17 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
 
       assert {:ok, %{skills: [], next_cursor: "page-2"}} = Client.list_skills(client)
 
-      # skills/get and resources/read answer from the added skill.
+      # Nothing listed follows the handler's last page, so no cursor does.
+      assert {:ok, %{skills: [], next_cursor: nil}} = Client.list_skills(client, cursor: "page-2")
+
+      # skills/get answers from the added skill, which has a manifest.
       assert {:ok, %{skill: %Skill{resources: [_skill_md]}}} =
                Client.get_skill(client, Generated.uri())
+
+      # A cursor for added-skill pages that do not exist is the handler's to
+      # refuse, as any cursor it did not issue is.
+      cursor = Base.url_encode64("arbor-skills:start", padding: false)
+      assert {:error, _reason} = Client.list_skills(client, cursor: cursor)
     end
 
     test "a handler that only lists skills does not serve the extension" do
@@ -510,6 +518,12 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
 
       assert {:error, :directory_read_not_supported} =
                Client.read_resource_directory(client, "skill://code-review")
+
+      # A method the server did not declare does not exist, whoever asks.
+      for uri <- ["skill://code-review", "skill://reports/daily"] do
+        response = raw_request(server, "resources/directory/read", %{"uri" => uri})
+        assert %{"error" => %{"code" => -32601}} = response, uri
+      end
     end
   end
 
@@ -560,6 +574,21 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
       assert :ok = Server.add_skills(server, [changed_outer, changed_inner])
       {:ok, %{skill: skill}} = Client.get_skill(client, inner.uri)
       assert {:ok, @inner <> "More.\n"} = Client.read_skill_file(client, skill, shared)
+    end
+
+    test "a shared file has one media type" do
+      files = %{"SKILL.md" => @outer, "disputes/SKILL.md" => @inner, "disputes/data.foo" => "x"}
+      {:ok, outer} = Skills.new(files, prefix: "acme", mime_types: %{".foo" => "text/plain"})
+
+      {:ok, inner} =
+        Skills.new(%{"SKILL.md" => @inner, "data.foo" => "x"}, prefix: "acme/refunds")
+
+      {:ok, server} = Server.start_link(transport: :test, handler: Plain)
+      shared = "skill://acme/refunds/disputes/data.foo"
+
+      assert {:error, {:uri_conflict, ^shared}} = Server.add_skills(server, [outer, inner])
+      :ok = Server.add_skill(server, outer)
+      assert {:error, {:uri_conflict, ^shared}} = Server.add_skill(server, inner)
     end
 
     test "skills added together must agree on a shared file" do
@@ -700,10 +729,17 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
       assert {:ok, %{resources: [_last], next_cursor: nil}} =
                Client.read_resource_directory(client, "skill://code-review/d", cursor: cursor)
 
+      forged = fn position ->
+        Base.url_encode64("arbor-directory:" <> position, padding: false)
+      end
+
       for {uri, bad} <- [
             {"skill://code-review", cursor},
             {"skill://code-review/d", "not-a-cursor"},
-            {"skill://code-review/d", Base.url_encode64("arbor-directory:", padding: false)}
+            {"skill://code-review/d", forged.("")},
+            {"skill://code-review", forged.("skill://code-review/d/")},
+            {"skill://code-review", forged.("skill://code-review//a")},
+            {"skill://code-review", forged.("skill://code-review/..")}
           ] do
         assert {:error, %ProtocolError{code: -32602, message: "Invalid cursor"}} =
                  Client.read_resource_directory(client, uri, cursor: bad)
@@ -712,7 +748,7 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
   end
 
   describe "the client's response cache" do
-    test "a cached file that no longer verifies is fetched again" do
+    test "is not used for skill file reads, so a refreshed skill reads its new bytes" do
       {:ok, server} =
         Server.start_link(
           transport: :test,
@@ -727,6 +763,9 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
       {:ok, %{skill: old}} = Client.get_skill(client, "skill://code-review/SKILL.md")
       assert {:ok, "- tests\n"} = Client.read_skill_file(client, old, checklist)
 
+      # An ordinary read is cached, as the server's hint allows.
+      assert {:ok, %{"ttlMs" => 300_000}} = Client.read_resource(client, checklist, format: :map)
+
       {:ok, changed} =
         Skills.new(%{"SKILL.md" => @review, "references/checklist.md" => "- tests\n- docs\n"})
 
@@ -734,6 +773,10 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
       {:ok, %{skill: fresh}} = Client.get_skill(client, old.uri)
 
       assert {:ok, "- tests\n- docs\n"} = Client.read_skill_file(client, fresh, checklist)
+
+      # The ordinary read still answers from the cache.
+      assert {:ok, %{"contents" => [%{"text" => "- tests\n"}]}} =
+               Client.read_resource(client, checklist, format: :map)
     end
   end
 
@@ -861,6 +904,22 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
       "method" => method,
       "params" => Map.put(params, "_meta", meta)
     }
+  end
+
+  # A request the client functions would not send, straight to a server.
+  defp raw_request(server, method, params) do
+    client = connect(server)
+
+    case Arbor.MCP.Client.Internal.Request.make_request(
+           client,
+           method,
+           params,
+           [format: :map],
+           5_000
+         ) do
+      {:ok, result} -> %{"result" => result}
+      {:error, error} -> %{"error" => error}
+    end
   end
 
   defp dispatch(request, handler) do

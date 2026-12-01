@@ -922,9 +922,14 @@ defmodule Arbor.MCP.Client do
 
   ## Options
 
-  `:cursor` and `:timeout`, and the request options of `list_tools/2` such as
-  `:cache_mode`. The Skills functions always return results as described
-  here and errors as `Arbor.MCP.Error` structs; `:format` does not apply.
+  `:cursor` and `:timeout`. The Skills functions return results as described
+  here; `:format` does not apply. A JSON-RPC or transport error is an
+  `Arbor.MCP.Error` struct, and other errors are the atoms and tuples named
+  here, or `:timeout` and `:not_connected` as for other client calls.
+
+  These requests never use the client's response cache, and a server that
+  answers one by asking for input (elicitation, sampling or roots) is refused
+  with `{:error, {:invalid_result, :input_required}}` rather than answered.
   """
   @spec list_skills(t(), keyword()) ::
           {:ok, SkillOperations.listing()} | {:error, term()}
@@ -957,9 +962,10 @@ defmodule Arbor.MCP.Client do
   it as changed.
 
   `uri` may be spelled with different percent-encoding than the manifest
-  uses; the file is requested by the manifest's spelling. A copy from the
-  client's response cache that fails verification is fetched once more from
-  the server before the error is returned.
+  uses; the file is requested by the manifest's spelling. The file is always
+  fetched from the server, never taken from the client's response cache, so
+  a failure describes what the server serves now. A host that wants to avoid
+  repeated fetches caches verified content itself, by digest.
 
   A skill whose `resources` is `"dynamic"` has no manifest. Its files are not
   checked for size or digest, only that the URI is inside the skill's

@@ -11,6 +11,7 @@ defmodule Arbor.MCP.Client.Operations.Skills do
   alias Arbor.MCP.Client.Types
   alias Arbor.MCP.Error
   alias Arbor.MCP.Internal.RequestParams
+  alias Arbor.MCP.Protocol.ErrorCodes
   alias Arbor.MCP.Skills
   alias Arbor.MCP.Skills.{Extension, Skill}
 
@@ -88,39 +89,28 @@ defmodule Arbor.MCP.Client.Operations.Skills do
   @doc """
   Reads one file of a skill and verifies it against the skill's manifest.
 
-  A file the skill does not contain is refused without a request. A copy
-  from the client's response cache that fails verification is fetched once
-  more from the server, since it may only be stale.
+  A file the skill does not contain is refused without a request. The file is
+  always fetched from the server, never taken from the client's response
+  cache, so a failure describes what the server serves now.
   """
   @spec read_file(Types.client(), Skill.t(), String.t(), Types.request_opts()) ::
           {:ok, binary()} | {:error, term()}
   def read_file(client, %Skill{} = skill, uri, opts \\ []) when is_binary(uri) do
-    case Skills.manifest_uri(skill, uri) do
-      {:ok, listed} ->
-        with {:error, reason} <- fetch_verified(client, skill, listed, opts) do
-          if stale_cache?(reason) and Keyword.get(opts, :cache_mode, :use) == :use,
-            do: fetch_verified(client, skill, listed, Keyword.put(opts, :cache_mode, :refresh)),
-            else: {:error, reason}
-        end
-
-      :error ->
-        {:error, {:not_in_manifest, uri}}
-    end
-  end
-
-  defp fetch_verified(client, skill, uri, opts) do
-    with {:ok, result} <- request(client, "resources/read", RequestParams.uri(uri), opts),
+    with {:ok, listed} <- listed(skill, uri),
+         {:ok, result} <- request(client, "resources/read", RequestParams.uri(listed), opts),
          {:ok, contents} <- field(result, "contents", &is_list/1),
-         {:ok, content} <- content(contents, uri),
-         :ok <- Skills.verify_file(skill, uri, content) do
+         {:ok, content} <- content(contents, listed),
+         :ok <- Skills.verify_file(skill, listed, content) do
       {:ok, content}
     end
   end
 
-  defp stale_cache?({:size_mismatch, _uri, _expected, _actual}), do: true
-  defp stale_cache?({:digest_mismatch, _uri}), do: true
-  defp stale_cache?({:frontmatter_mismatch, _fields}), do: true
-  defp stale_cache?(_reason), do: false
+  defp listed(skill, uri) do
+    case Skills.manifest_uri(skill, uri) do
+      {:ok, listed} -> {:ok, listed}
+      :error -> {:error, {:not_in_manifest, uri}}
+    end
+  end
 
   defp content(contents, uri) do
     case Enum.find(contents, &(is_map(&1) and &1["uri"] == uri)) do
@@ -147,28 +137,35 @@ defmodule Arbor.MCP.Client.Operations.Skills do
 
   defp invalid(result), do: {:error, {:invalid_result, result}}
 
+  # nextCursor and the cache hints of one of the extension's own results.
   defp page(result) do
-    case result["nextCursor"] do
-      cursor when is_nil(cursor) or is_binary(cursor) ->
-        {:ok, %{next_cursor: cursor, ttl_ms: result["ttlMs"], cache_scope: result["cacheScope"]}}
+    cursor = result["nextCursor"]
+    ttl = result["ttlMs"]
+    scope = result["cacheScope"]
 
-      _other ->
-        invalid(result)
-    end
+    if (is_nil(cursor) or is_binary(cursor)) and is_integer(ttl) and ttl >= 0 and
+         scope in ["public", "private"],
+       do: {:ok, %{next_cursor: cursor, ttl_ms: ttl, cache_scope: scope}},
+       else: invalid(result)
   end
 
-  # The results come back as maps, and errors as the structs every other
-  # client operation returns. The extension's results are always complete,
-  # so a round that asks for input is a protocol violation.
+  # Results come back as maps, and errors as the structs every other client
+  # operation returns. The extension's results are always complete: a server
+  # that asks for input instead is refused, not answered. Asking for manual
+  # rounds is what keeps the client from running its elicitation, sampling
+  # or roots handlers for a skill server; it also bypasses the response
+  # cache, which a verified read should not be served from.
   defp request(client, method, params, opts) do
-    opts = opts |> Keyword.delete(:mrtr) |> Keyword.put(:format, :map)
+    opts =
+      opts
+      |> Keyword.drop([:input_responses, :request_state])
+      |> Keyword.merge(format: :map, mrtr: :manual)
 
     case ClientRequest.make_request(client, method, params, opts, 10_000) do
-      {:ok, %{"resultType" => type} = result} when type != "complete" -> invalid(result)
-      {:ok, %{} = result} -> {:ok, result}
+      {:ok, %{"resultType" => "complete"} = result} -> {:ok, result}
       {:ok, other} -> invalid(other)
+      {:input_required, _round} -> {:error, {:invalid_result, :input_required}}
       {:error, reason} -> {:error, error(reason)}
-      other -> {:error, {:invalid_result, other}}
     end
   end
 
@@ -184,6 +181,15 @@ defmodule Arbor.MCP.Client.Operations.Skills do
     Error.transport_error(Map.get(error, :transport), reason, %{
       message: Map.get(error, :message)
     })
+  end
+
+  # A result the client itself refused, such as one without its cache hints.
+  defp error(%{type: type} = error) when is_atom(type) and not is_struct(error) do
+    Error.protocol_error(
+      ErrorCodes.invalid_params(),
+      to_string(Map.get(error, :message) || "The server's result was refused"),
+      Map.take(error, [:type, :reason])
+    )
   end
 
   defp error(reason), do: reason

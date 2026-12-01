@@ -163,8 +163,11 @@ page.
   `0` and `"private"`. Set them per method with the server's `:cache_hints`.
 - **Authorization scopes.** `skills/list` and `resources/directory/read` need
   `mcp:resources:list`, and `skills/get` needs `mcp:resources:get`: skill files
-  are resources, so a token that can read resources can already read them. A
-  custom scope mapper can require something else.
+  are resources, so a token that can read resources can already read them.
+  Note that `skills/list` returns each skill's frontmatter and file manifest
+  to a token that holds only `mcp:resources:list`. A deployment that wants to
+  grant skills separately can require its own scopes for these methods with
+  a custom scope mapper.
 - **Resource lists.** Skill files are not added to `resources/list`.
 
 ## Using skills from a client
@@ -182,8 +185,10 @@ page.
 Each skill is an `Arbor.MCP.Skills.Skill` with its `:uri`, `:frontmatter` and
 `:resources`, the complete manifest. The client functions send nothing to a
 server that did not declare the extension, and return
-`{:error, :skills_not_supported}`. Protocol and transport errors come back as
-`Arbor.MCP.Error` structs.
+`{:error, :skills_not_supported}`. JSON-RPC and transport errors come back as
+`Arbor.MCP.Error` structs. These requests never use the client's response
+cache, and a server that answers one by asking for input (elicitation,
+sampling or roots) is refused, not answered.
 
 - `Arbor.MCP.Client.list_skills/2` returns one page. Entries the specification
   forbids loading, such as one with no `resources`, come back under `:invalid`
@@ -194,9 +199,9 @@ server that did not declare the extension, and return
   and for the `SKILL.md` the frontmatter equals the entry's. A file the
   manifest does not list is refused without a request. For a dynamic skill,
   which has no manifest, only the URI's place inside the skill's directory
-  and the `SKILL.md` frontmatter are checked. A copy from the client's
-  response cache that fails is fetched once more before the error is
-  returned.
+  and the `SKILL.md` frontmatter are checked. The file always comes from the
+  server, not the response cache; a host caches verified content itself, by
+  digest.
 - `Arbor.MCP.Client.get_skill/3` also returns the server's `:ttl_ms` and
   `:cache_scope` hints for the entry.
 - `Arbor.MCP.Client.read_resource_directory/3` lists a directory on a server

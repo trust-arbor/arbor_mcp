@@ -331,6 +331,12 @@ defmodule Arbor.MCP.Server do
   through `resources/directory/read`. The extension's methods exist only in
   MCP 2026-07-28; a legacy client can still read the files as resources.
 
+  The exception is a handler that serves skills of its own through
+  `c:Arbor.MCP.Server.Handler.handle_get_skill/2` without the directory
+  callback: `directoryRead` promises every skill directory the server serves,
+  so that server declares the extension without it and does not answer
+  `resources/directory/read`.
+
   The skill's files are kept in memory as loaded, and a skill whose manifest
   does not match its files is refused, so the digests the server publishes
   match what it serves. Add the skill again to publish a change. The

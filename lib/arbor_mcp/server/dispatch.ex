@@ -514,17 +514,19 @@ defmodule Arbor.MCP.Server.Dispatch do
   defp do_dispatch("skills/list", ctx, state) do
     registry = Registry.current()
     handler? = exported?(ctx.module, :handle_list_skills, 2)
+    # The added skills have pages of their own only when some are listed.
+    listed? = match?({[_ | _], _next}, Registry.skills_page(registry, nil, 1))
 
     case {skills_served?(ctx), SkillWire.decode_cursor(:skills, cursor(ctx))} do
       {false, _cursor} ->
         {:response, method_not_found(ctx.id, ctx.method), state}
 
       # A cursor this server issued continues through the added skills.
-      {true, {:ok, position}} when not is_nil(position) ->
+      {true, {:ok, position}} when not is_nil(position) and (listed? or not handler?) ->
         registered_skills(ctx, registry, position, state)
 
       {true, _handler_cursor} when handler? ->
-        handler_skills(ctx, registry, state)
+        handler_skills(ctx, registry, listed?, state)
 
       {true, {:ok, nil}} ->
         registered_skills(ctx, registry, :start, state)
@@ -558,37 +560,10 @@ defmodule Arbor.MCP.Server.Dispatch do
   end
 
   defp do_dispatch("resources/directory/read", ctx, state) do
-    uri = Map.get(ctx.params, "uri")
-    registry = Registry.current()
-
-    case Registry.skill_directory(registry, uri) do
-      {:ok, children} ->
-        registered_directory(ctx, uri, children, state)
-
-      :not_a_directory ->
-        {:response, invalid_params(ctx.id, "#{uri} is not a directory resource"), state}
-
-      :error ->
-        cond do
-          exported?(ctx.module, :handle_read_resource_directory, 3) ->
-            args = [uri, cursor(ctx), state]
-
-            paginated(
-              ctx,
-              :handle_read_resource_directory,
-              args,
-              "resources",
-              "Read directory error",
-              state
-            )
-
-          Registry.any?(registry, :skill) ->
-            {:response, invalid_params(ctx.id, "#{uri} is not a directory resource"), state}
-
-          true ->
-            {:response, method_not_found(ctx.id, ctx.method), state}
-        end
-    end
+    # The method exists only where directoryRead is declared.
+    if directory_read?(ctx.module),
+      do: read_directory(ctx, Map.get(ctx.params, "uri"), state),
+      else: {:response, method_not_found(ctx.id, ctx.method), state}
   end
 
   defp do_dispatch("notifications/elicitation/complete", ctx, state) do
@@ -634,7 +609,7 @@ defmodule Arbor.MCP.Server.Dispatch do
   # The handler's pages come first. An added skill replaces a handler entry
   # with the same URI, and the added skills follow the handler's last page
   # on pages of their own.
-  defp handler_skills(ctx, registry, state) do
+  defp handler_skills(ctx, registry, listed?, state) do
     added = MapSet.new(Registry.entries(registry, :skill), & &1.id)
 
     ctx
@@ -646,7 +621,7 @@ defmodule Arbor.MCP.Server.Dispatch do
         result = %{result | "skills" => own}
 
         result =
-          if is_nil(result["nextCursor"]) and MapSet.size(added) > 0,
+          if is_nil(result["nextCursor"]) and listed?,
             do: Map.put(result, "nextCursor", SkillWire.encode_cursor(:skills, :start)),
             else: result
 
@@ -660,8 +635,7 @@ defmodule Arbor.MCP.Server.Dispatch do
   defp registered_directory(ctx, uri, children, state) do
     case SkillWire.decode_cursor(:directory, cursor(ctx)) do
       {:ok, after_uri} when is_nil(after_uri) or is_binary(after_uri) ->
-        # A cursor names a direct child of the directory it was issued for.
-        if is_nil(after_uri) or Path.dirname(after_uri) == uri do
+        if is_nil(after_uri) or direct_child?(after_uri, uri) do
           {page, next} = SkillWire.children_page(children, after_uri, @directory_page_size)
           resources = Enum.map(page, &SkillWire.child/1)
           cursor = SkillWire.encode_cursor(:directory, next)
@@ -674,6 +648,33 @@ defmodule Arbor.MCP.Server.Dispatch do
       _invalid ->
         {:response, invalid_params(ctx.id, "Invalid cursor"), state}
     end
+  end
+
+  defp read_directory(ctx, uri, state) do
+    handler? = exported?(ctx.module, :handle_read_resource_directory, 3)
+
+    case Registry.skill_directory(Registry.current(), uri) do
+      {:ok, children} ->
+        registered_directory(ctx, uri, children, state)
+
+      :error when handler? ->
+        args = [uri, cursor(ctx), state]
+        label = "Read directory error"
+        paginated(ctx, :handle_read_resource_directory, args, "resources", label, state)
+
+      _not_a_directory ->
+        {:response, invalid_params(ctx.id, "#{uri} is not a directory resource"), state}
+    end
+  end
+
+  # A cursor names a direct child of the directory it was issued for.
+  defp direct_child?(child, directory) do
+    prefix = directory <> "/"
+
+    String.starts_with?(child, prefix) and
+      child
+      |> binary_part(byte_size(prefix), byte_size(child) - byte_size(prefix))
+      |> then(&(&1 not in ["", ".", ".."] and not String.contains?(&1, ["/", "\\"])))
   end
 
   # A handler may list %Arbor.MCP.Skills.Skill{} structs or entry maps.
@@ -689,24 +690,20 @@ defmodule Arbor.MCP.Server.Dispatch do
     do: JSONRPC.error(id, ErrorCodes.invalid_params(), message)
 
   # The Skills extension is declared for added skills and for a handler that
-  # answers skills/get. directoryRead promises every skill directory the
-  # server serves: the registry lists its own, and a handler's are listed
-  # only by its directory callback.
+  # answers skills/get.
   defp with_skills_capability(capabilities, module) do
-    handler? = exported?(module, :handle_get_skill, 2)
+    if Registry.any?(Registry.current(), :skill) or exported?(module, :handle_get_skill, 2),
+      do: SkillsExtension.put_capability(capabilities, directory_read: directory_read?(module)),
+      else: capabilities
+  end
 
-    cond do
-      handler? ->
-        SkillsExtension.put_capability(capabilities,
-          directory_read: exported?(module, :handle_read_resource_directory, 3)
-        )
-
-      Registry.any?(Registry.current(), :skill) ->
-        SkillsExtension.put_capability(capabilities, directory_read: true)
-
-      true ->
-        capabilities
-    end
+  # directoryRead promises every skill directory the server serves. The
+  # registry lists its own; a handler's are listed only by its directory
+  # callback, so a handler that serves skills without one withholds it.
+  defp directory_read?(module) do
+    if exported?(module, :handle_get_skill, 2),
+      do: exported?(module, :handle_read_resource_directory, 3),
+      else: Registry.any?(Registry.current(), :skill)
   end
 
   # logging/setLevel answers {:ok, state} (no result term), so it cannot go

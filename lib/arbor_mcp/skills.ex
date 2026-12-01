@@ -193,7 +193,6 @@ defmodule Arbor.MCP.Skills do
       |> Enum.map(&elem(&1, 0))
       |> Enum.filter(&(Path.basename(&1) == @skill_md))
       |> Enum.map(&(&1 |> Path.dirname() |> Path.split() |> Enum.reject(fn s -> s == "." end)))
-      |> Enum.reject(&(&1 == []))
       |> Enum.sort()
       |> Enum.reduce_while({:ok, []}, fn segments, {:ok, acc} ->
         skill_dir = Path.join([directory | segments])
@@ -281,16 +280,20 @@ defmodule Arbor.MCP.Skills do
          :ok <- Frontmatter.validate(frontmatter),
          :ok <- name_matches(root, frontmatter["name"]),
          {:ok, resources} <- entry_resources(Map.get(entry, "resources"), uri, root) do
-      meta = Map.get(entry, "_meta")
+      case Map.get(entry, "_meta") do
+        meta when is_nil(meta) or (is_map(meta) and not is_struct(meta)) ->
+          {:ok,
+           %Skill{
+             uri: uri,
+             root: root,
+             frontmatter: frontmatter,
+             resources: resources,
+             meta: meta
+           }}
 
-      {:ok,
-       %Skill{
-         uri: uri,
-         root: root,
-         frontmatter: frontmatter,
-         resources: resources,
-         meta: if(is_map(meta), do: meta)
-       }}
+        _invalid ->
+          {:error, {:invalid_entry, "_meta must be an object"}}
+      end
     end
   end
 
@@ -330,18 +333,17 @@ defmodule Arbor.MCP.Skills do
 
   def verify_file(%Skill{resources: resources} = skill, uri, content)
       when is_binary(uri) and is_binary(content) do
-    case Enum.find(resources, &(&1.uri == uri)) do
-      nil ->
-        {:error, {:not_in_manifest, uri}}
+    with {:ok, listed} <- manifest_uri(skill, uri),
+         %{size: size, digest: digest} <- Enum.find(resources, &(&1.uri == listed)) do
+      actual = byte_size(content)
 
-      %{size: size, digest: digest} ->
-        actual = byte_size(content)
-
-        cond do
-          actual != size -> {:error, {:size_mismatch, uri, size, actual}}
-          digest(content) != digest -> {:error, {:digest_mismatch, uri}}
-          true -> verify_frontmatter(skill, uri, content)
-        end
+      cond do
+        actual != size -> {:error, {:size_mismatch, listed, size, actual}}
+        digest(content) != digest -> {:error, {:digest_mismatch, listed}}
+        true -> verify_frontmatter(skill, listed, content)
+      end
+    else
+      _unlisted -> {:error, {:not_in_manifest, uri}}
     end
   end
 
@@ -364,8 +366,11 @@ defmodule Arbor.MCP.Skills do
   @spec manifest_uri(Skill.t(), String.t()) :: {:ok, String.t()} | :error
   def manifest_uri(%Skill{resources: :dynamic, uri: uri}, uri), do: {:ok, uri}
 
-  def manifest_uri(%Skill{resources: :dynamic, root: root}, uri) when is_binary(uri) do
+  def manifest_uri(%Skill{resources: :dynamic, root: root, uri: skill_md}, uri)
+      when is_binary(uri) do
     case inside(root, uri) do
+      # However it is spelled, the SKILL.md is the SKILL.md.
+      {:ok, [@skill_md]} -> {:ok, skill_md}
       {:ok, _segments} -> {:ok, uri}
       :error -> :error
     end
@@ -411,8 +416,7 @@ defmodule Arbor.MCP.Skills do
          false <- String.starts_with?(reference, "/"),
          false <- Regex.match?(~r/\A[A-Za-z][A-Za-z0-9+.-]*:/, reference),
          false <- String.contains?(reference, ["?", "\\"]),
-         {:ok, raw} <- relative_segments(String.split(reference, "/"), []),
-         {:ok, segments} <- decode_segments(raw) do
+         {:ok, segments} <- relative_segments(String.split(reference, "/"), []) do
       {:ok, Enum.join([root | Enum.map(segments, &encode_segment/1)], "/")}
     else
       _other -> :error
@@ -421,13 +425,21 @@ defmodule Arbor.MCP.Skills do
 
   def resolve(%Skill{}, _reference), do: :error
 
+  # Only a literal `.` or `..` navigates. Every other segment is decoded and
+  # checked before it can be cancelled by a later `..`, so `%2e%2e/..` and
+  # `a%2Fb/..` are refused rather than reduced away.
   defp relative_segments([], [_ | _] = acc), do: {:ok, Enum.reverse(acc)}
   defp relative_segments([], []), do: :error
   defp relative_segments(["." | rest], acc), do: relative_segments(rest, acc)
-  defp relative_segments(["" | _rest], _acc), do: :error
   defp relative_segments([".." | _rest], []), do: :error
   defp relative_segments([".." | rest], [_ | acc]), do: relative_segments(rest, acc)
-  defp relative_segments([segment | rest], acc), do: relative_segments(rest, [segment | acc])
+
+  defp relative_segments([segment | rest], acc) do
+    case decode_segment(segment) do
+      {:ok, decoded} -> relative_segments(rest, [decoded | acc])
+      :error -> :error
+    end
+  end
 
   # The decoded path segments of `uri` below `root`, or :error unless `uri`
   # names something strictly inside that directory. A prefix match alone is
@@ -515,6 +527,7 @@ defmodule Arbor.MCP.Skills do
     with [scheme, path] <- String.split(root, "://", parts: 2),
          true <- Regex.match?(~r/\A[A-Za-z][A-Za-z0-9+.-]*\z/, scheme),
          false <- String.contains?(path, ["?", "#"]),
+         false <- String.match?(path, ~r/\s/),
          {:ok, _segments} <- decode_segments(String.split(path, "/")) do
       :ok
     else
@@ -540,8 +553,13 @@ defmodule Arbor.MCP.Skills do
       uri not in uris ->
         {:error, {:invalid_entry, "resources must list the SKILL.md"}}
 
-      length(Enum.uniq(uris)) != length(uris) ->
+      # Two spellings of one path are one file listed twice.
+      length(Enum.uniq_by(uris, &inside(root, &1))) != length(uris) ->
         {:error, {:invalid_entry, "resources lists a file more than once"}}
+
+      # The SKILL.md is listed under the entry's own URI, not another spelling.
+      Enum.any?(uris, &(&1 != uri and inside(root, &1) == {:ok, [@skill_md]})) ->
+        {:error, {:invalid_entry, "resources must list the SKILL.md by the entry's uri"}}
 
       true ->
         {:ok, parsed}

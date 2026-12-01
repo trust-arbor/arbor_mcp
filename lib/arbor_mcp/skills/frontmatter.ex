@@ -19,6 +19,8 @@ defmodule Arbor.MCP.Skills.Frontmatter do
   @compile {:no_warn_undefined, [:yamerl_constr, :yamerl_parser]}
 
   @max_bytes 65_536
+  # Only the seven types of the YAML 1.2 core schema, by their tags.
+  @tag_prefix ~c"tag:yaml.org,2002:"
   @yamerl_options [
     :str_node_as_binary,
     detailed_constr: true,
@@ -139,19 +141,21 @@ defmodule Arbor.MCP.Skills.Frontmatter do
   defp read_yaml(yaml) do
     if Code.ensure_loaded?(:yamerl_constr) do
       {:ok, _started} = Application.ensure_all_started(:yamerl)
-
-      with :ok <- refuse_aliases(yaml) do
-        case :yamerl_constr.string(yaml, @yamerl_options) do
-          [{:yamerl_doc, {:yamerl_map, _mod, _tag, _loc, _pairs} = root}] -> convert(root, [])
-          _other -> {:error, :frontmatter_not_a_mapping}
-        end
-      end
+      parse_yaml(yaml)
     else
       {:error, :yaml_unavailable}
     end
+  end
+
+  defp parse_yaml(yaml) do
+    with :ok <- refuse_aliases(yaml) do
+      case :yamerl_constr.string(yaml, @yamerl_options) do
+        [{:yamerl_doc, {:yamerl_map, _mod, _tag, _loc, _pairs} = root}] -> convert(root, [])
+        _other -> {:error, :frontmatter_not_a_mapping}
+      end
+    end
   catch
     {:yamerl_exception, errors} -> {:error, {:invalid_yaml, yamerl_message(errors)}}
-    _kind, reason -> {:error, {:invalid_yaml, inspect(reason)}}
   end
 
   defp refuse_aliases(yaml) do
@@ -187,7 +191,7 @@ defmodule Arbor.MCP.Skills.Frontmatter do
 
   # JSON object keys are strings, and JSON has no NaN, infinity, timestamps
   # or other YAML types.
-  defp convert({:yamerl_map, _mod, _tag, _loc, pairs}, path) do
+  defp convert({:yamerl_map, _mod, @tag_prefix ++ ~c"map", _loc, pairs}, path) do
     Enum.reduce_while(pairs, {:ok, %{}}, fn {key, value}, {:ok, acc} ->
       with {:ok, key} <- convert_key(key, path),
            :ok <- unique(acc, key, path),
@@ -199,7 +203,7 @@ defmodule Arbor.MCP.Skills.Frontmatter do
     end)
   end
 
-  defp convert({:yamerl_seq, _mod, _tag, _loc, items, _count}, path) do
+  defp convert({:yamerl_seq, _mod, @tag_prefix ++ ~c"seq", _loc, items, _count}, path) do
     items
     |> Enum.with_index()
     |> Enum.reduce_while({:ok, []}, fn {item, index}, {:ok, acc} ->
@@ -214,26 +218,34 @@ defmodule Arbor.MCP.Skills.Frontmatter do
     end
   end
 
-  defp convert({:yamerl_str, _mod, _tag, _loc, text}, path) when is_binary(text) do
+  defp convert({:yamerl_str, _mod, @tag_prefix ++ ~c"str", _loc, text}, path)
+       when is_binary(text) do
     if String.valid?(text), do: {:ok, text}, else: unsupported(path)
   end
 
-  defp convert({:yamerl_int, _mod, _tag, _loc, value}, _path) when is_integer(value),
-    do: {:ok, value}
+  defp convert({:yamerl_int, _mod, @tag_prefix ++ ~c"int", _loc, value}, _path)
+       when is_integer(value),
+       do: {:ok, value}
 
-  defp convert({:yamerl_float, _mod, _tag, _loc, value}, _path) when is_float(value),
-    do: {:ok, value}
+  defp convert({:yamerl_float, _mod, @tag_prefix ++ ~c"float", _loc, value}, _path)
+       when is_float(value),
+       do: {:ok, value}
 
-  defp convert({:yamerl_bool, _mod, _tag, _loc, value}, _path) when is_boolean(value),
-    do: {:ok, value}
+  defp convert({:yamerl_bool, _mod, @tag_prefix ++ ~c"bool", _loc, value}, _path)
+       when is_boolean(value),
+       do: {:ok, value}
 
-  defp convert({:yamerl_null, _mod, _tag, _loc}, _path), do: {:ok, nil}
+  defp convert({:yamerl_null, _mod, @tag_prefix ++ ~c"null", _loc}, _path), do: {:ok, nil}
   defp convert(_node, path), do: unsupported(path)
 
-  defp convert_key({:yamerl_str, _mod, _tag, _loc, text}, _path) when is_binary(text),
-    do: {:ok, text}
+  defp convert_key({:yamerl_str, _mod, @tag_prefix ++ ~c"str", _loc, text}, path)
+       when is_binary(text) do
+    if String.valid?(text), do: {:ok, text}, else: unsupported_key(path)
+  end
 
-  defp convert_key(_key, path), do: {:error, {:unsupported_key, Enum.reverse(path)}}
+  defp convert_key(_key, path), do: unsupported_key(path)
+
+  defp unsupported_key(path), do: {:error, {:unsupported_key, Enum.reverse(path)}}
 
   defp unique(acc, key, path) do
     if is_map_key(acc, key),

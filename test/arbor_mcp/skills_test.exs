@@ -176,6 +176,15 @@ defmodule Arbor.MCP.SkillsTest do
       assert {:error, :invalid_utf8} = Frontmatter.parse(<<0xFF, 0xFE>>)
     end
 
+    test "accepts only the YAML 1.2 core types" do
+      assert {:error, {:unsupported_value, ["raw"]}} = frontmatter("raw: !!binary SGVsbG8=")
+      assert {:error, {:invalid_yaml, _message}} = frontmatter("date: !!timestamp 2026-01-01")
+      assert {:error, {:invalid_yaml, _message}} = frontmatter("tag: !custom 42")
+      assert {:ok, %{"s" => "5"}} = frontmatter("s: !!str 5")
+      # A merge key is an ordinary key, not an instruction.
+      assert {:ok, %{"m" => %{"<<" => %{"x" => 1}}}} = frontmatter("m: {<<: {x: 1}}")
+    end
+
     test "the opening line is exactly three hyphens" do
       assert {:error, :missing_frontmatter} =
                Frontmatter.parse("---\u00A0\nname: a\ndescription: b\n---\n")
@@ -335,11 +344,30 @@ defmodule Arbor.MCP.SkillsTest do
 
     test "checks the limits against sizes on disk before reading", %{tmp_dir: tmp_dir} do
       dir = code_review(tmp_dir)
-      File.write!(Path.join(dir, "huge.bin"), :binary.copy(<<0>>, 16_777_216))
+      huge = Path.join(dir, "huge.bin")
+      File.write!(huge, :binary.copy(<<0>>, 16_777_216))
+      # Unreadable, so a load that read first would fail with :eacces.
+      File.chmod!(huge, 0o000)
+      on_exit(fn -> File.chmod(huge, 0o644) end)
 
       assert {:error, {:too_large, total}} = Skills.load(dir)
       assert total > 16_777_216
-      assert {:ok, _skill} = Skills.load(dir, enforce_limits: false)
+
+      File.chmod!(huge, 0o644)
+      File.rm!(huge)
+      for n <- 1..512, do: File.write!(Path.join(dir, "f#{n}.txt"), "x")
+      unreadable = Path.join(dir, "f1.txt")
+      File.chmod!(unreadable, 0o000)
+      on_exit(fn -> File.chmod(unreadable, 0o644) end)
+
+      assert {:error, {:too_many_resources, 514}} = Skills.load(dir)
+    end
+
+    test "refuses a symbolic link inside a skill found by load_all/2", %{tmp_dir: tmp_dir} do
+      dir = code_review(tmp_dir)
+      File.ln_s!("/etc/hosts", Path.join(dir, "hosts"))
+
+      assert {:error, {^dir, {:symlink, "hosts"}}} = Skills.load_all(tmp_dir)
     end
 
     test "load!/2 raises with the reason", %{tmp_dir: tmp_dir} do
@@ -363,6 +391,7 @@ defmodule Arbor.MCP.SkillsTest do
             "skill://ac\0me/code-review",
             "skill://acme//code-review",
             "skill://acme/x?y/code-review",
+            "skill://my org/code-review",
             "skill:/code-review"
           ] do
         assert {:error, {:invalid_root_uri, ^root}} =
@@ -436,6 +465,13 @@ defmodule Arbor.MCP.SkillsTest do
       File.ln_s!("/etc", Path.join(tmp_dir, "notes/link"))
 
       assert {:ok, [%Skill{uri: "skill://code-review/SKILL.md"}]} = Skills.load_all(tmp_dir)
+    end
+
+    test "loads the directory itself when it is a skill", %{tmp_dir: tmp_dir} do
+      dir = code_review(tmp_dir)
+
+      assert {:ok, [%Skill{uri: "skill://team/code-review/SKILL.md"}]} =
+               Skills.load_all(dir, prefix: "team")
     end
 
     test "names the directory of an invalid skill", %{tmp_dir: tmp_dir} do
@@ -521,11 +557,23 @@ defmodule Arbor.MCP.SkillsTest do
         assert {:error, {:invalid_entry, _message}} = Skills.parse_entry(entry), escape
       end
 
+      # Two spellings of one path are the same file listed twice, and the
+      # SKILL.md goes by the entry's own URI.
+      for twice <- ["skill://a/x.md", "skill://a/%78.md", "skill://a/%53KILL.md"] do
+        other = %{file | "uri" => "skill://a/x.md"}
+        entry = %{base | "resources" => [file, other, %{file | "uri" => twice}]}
+        assert {:error, {:invalid_entry, _message}} = Skills.parse_entry(entry), twice
+      end
+
+      assert {:error, {:invalid_entry, "_meta must be an object"}} =
+               Skills.parse_entry(Map.put(base, "_meta", "bad"))
+
       for uri <- [
             "a/SKILL.md",
             "skill://a/../a/SKILL.md",
             "skill:///a/SKILL.md",
-            "skill://a?x/SKILL.md"
+            "skill://a?x/SKILL.md",
+            "skill://a b/SKILL.md"
           ] do
         entry = %{base | "uri" => uri, "resources" => "dynamic"}
         assert {:error, _reason} = Skills.parse_entry(entry), uri
@@ -590,6 +638,17 @@ defmodule Arbor.MCP.SkillsTest do
       assert :ok = Skills.verify_file(dynamic, skill.uri, @skill_md)
       assert :ok = Skills.verify_file(dynamic, "skill://code-review/anything.md", "generated")
 
+      # Another spelling of the SKILL.md is still checked as the SKILL.md.
+      tampered = "---\nname: code-review\ndescription: tampered\n---\n"
+
+      for spelling <- ["skill://code-review/%53KILL.md", "skill://code-review/SKILL%2Emd"] do
+        assert {:error, {:frontmatter_mismatch, _fields}} =
+                 Skills.verify_file(dynamic, spelling, tampered),
+               spelling
+
+        assert {:ok, "skill://code-review/SKILL.md"} = Skills.manifest_uri(dynamic, spelling)
+      end
+
       # No manifest does not mean any URI: the file must be inside the skill.
       for outside <- [
             "skill://other/SKILL.md",
@@ -641,6 +700,11 @@ defmodule Arbor.MCP.SkillsTest do
             "../other/SKILL.md",
             "%2e%2e/other/SKILL.md",
             "a/%2E%2E/%2e%2e/b",
+            "%2e%2e/../a.md",
+            "%2e/../a.md",
+            "a%2Fb/../c.md",
+            "%00/../c.md",
+            "%zz/../c.md",
             "/etc/passwd",
             "skill://b/SKILL.md",
             "file:/etc/passwd",

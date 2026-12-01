@@ -131,7 +131,7 @@ defmodule Arbor.MCP.Server.Registry do
       with :ok <- each(skills, &check_skill/1),
            {:ok, contents} <- batch_contents(skills),
            :ok <- check_other_skills(registry, skills, contents) do
-        Enum.each(skills, &write_skill(registry, &1, Keyword.get(opts, :listed, true)))
+        write_skills(registry, skills, Keyword.get(opts, :listed, true))
       end
     end)
   end
@@ -140,9 +140,15 @@ defmodule Arbor.MCP.Server.Registry do
   @spec delete_skill(:ets.tid(), String.t()) :: :ok | {:error, :not_found}
   def delete_skill(registry, uri) do
     locked(registry, fn ->
-      case :ets.take(registry, {:skill, uri}) do
+      case :ets.lookup(registry, {:skill, uri}) do
         [{_key, entry}] ->
-          Enum.each(entry.files, fn {file, _mime} -> disown(registry, file, uri) end)
+          {kept, emptied} = released(registry, for({file, _mime} <- entry.files, do: file), [uri])
+          # The skill goes first: a file may outlive its entry for a moment,
+          # but an entry never advertises a file that is already gone.
+          :ets.delete(registry, {:skill, uri})
+          :ets.insert(registry, kept)
+          Enum.each(emptied, &:ets.delete(registry, &1))
+          :ok
 
         [] ->
           {:error, :not_found}
@@ -170,8 +176,8 @@ defmodule Arbor.MCP.Server.Registry do
     described = Map.new(resources, &{&1.uri, {&1.digest, &1.size}})
 
     held =
-      Map.new(files, fn {uri, file} ->
-        {uri, {Arbor.MCP.Skills.digest(file.content), byte_size(file.content)}}
+      Map.new(files, fn {uri, %{content: content, mime_type: mime}} when is_binary(mime) ->
+        {uri, {Arbor.MCP.Skills.digest(content), byte_size(content)}}
       end)
 
     if described == held and is_map_key(held, skill.uri) and map_size(held) == length(resources),
@@ -183,14 +189,18 @@ defmodule Arbor.MCP.Server.Registry do
 
   defp check_skill(_skill), do: {:error, {:invalid_definition, :skill}}
 
-  # One content per file URI across the skills being added together.
+  # One content and one media type per file URI across the skills being
+  # added together.
   defp batch_contents(skills) do
     skills
-    |> Enum.flat_map(& &1.resources)
-    |> Enum.reduce_while({:ok, %{}}, fn %{uri: uri, digest: digest}, {:ok, acc} ->
+    |> Enum.flat_map(fn skill ->
+      for %{uri: uri, digest: digest} <- skill.resources,
+          do: {uri, {digest, skill.files[uri].mime_type}}
+    end)
+    |> Enum.reduce_while({:ok, %{}}, fn {uri, content}, {:ok, acc} ->
       case acc do
-        %{^uri => other} when other != digest -> {:halt, {:error, {:uri_conflict, uri}}}
-        _unseen_or_same -> {:cont, {:ok, Map.put(acc, uri, digest)}}
+        %{^uri => other} when other != content -> {:halt, {:error, {:uri_conflict, uri}}}
+        _unseen_or_same -> {:cont, {:ok, Map.put(acc, uri, content)}}
       end
     end)
   end
@@ -204,8 +214,8 @@ defmodule Arbor.MCP.Server.Registry do
     |> Map.keys()
     |> each(fn uri ->
       case :ets.lookup(registry, {:skill_file, uri}) do
-        [{_key, %{digest: digest, owners: owners}}] ->
-          if digest == contents[uri] or Enum.all?(owners, &MapSet.member?(replaced, &1)),
+        [{_key, %{digest: digest, mime_type: mime, owners: owners}}] ->
+          if {digest, mime} == contents[uri] or Enum.all?(owners, &MapSet.member?(replaced, &1)),
             do: :ok,
             else: {:error, {:uri_conflict, uri}}
 
@@ -215,66 +225,89 @@ defmodule Arbor.MCP.Server.Registry do
     end)
   end
 
-  defp write_skill(registry, skill, listed) do
+  # Every row of the update goes in with one insert, so a reader sees all of
+  # the skills as they were or all of them as they are now, never a manifest
+  # beside another skill's version of a shared file.
+  defp write_skills(registry, skills, listed) do
+    replaced = Enum.map(skills, & &1.uri)
+
     previous =
-      case :ets.lookup(registry, {:skill, skill.uri}) do
-        [{_key, entry}] -> entry
-        [] -> nil
+      for uri <- replaced, {_key, entry} <- :ets.lookup(registry, {:skill, uri}), into: %{} do
+        {uri, entry}
       end
 
-    entry = %{
-      kind: :skill,
-      id: skill.uri,
-      root: skill.root,
-      definition: Arbor.MCP.Skills.entry(skill),
-      files: for({uri, file} <- skill.files, do: {uri, file.mime_type}),
-      listed: listed,
-      # A replaced skill keeps its place in the listing, so a client paging
-      # through it does not see the skill twice.
-      seq: if(previous, do: previous.seq, else: System.unique_integer([:monotonic]))
-    }
+    entries =
+      for skill <- skills do
+        entry = %{
+          kind: :skill,
+          id: skill.uri,
+          root: skill.root,
+          definition: Arbor.MCP.Skills.entry(skill),
+          files: for({uri, file} <- skill.files, do: {uri, file.mime_type}),
+          listed: listed,
+          # A replaced skill keeps its place in the listing, so a client
+          # paging through it does not see the skill twice.
+          seq:
+            case Map.fetch(previous, skill.uri) do
+              {:ok, %{seq: seq}} -> seq
+              :error -> System.unique_integer([:monotonic])
+            end
+        }
+
+        {{:skill, skill.uri}, entry}
+      end
 
     files =
-      for {uri, file} <- skill.files do
-        owners =
+      for skill <- skills, {uri, file} <- skill.files, uniq: true do
+        others =
           case :ets.lookup(registry, {:skill_file, uri}) do
-            [{_key, %{owners: owners}}] -> Enum.uniq([skill.uri | owners])
-            [] -> [skill.uri]
+            [{_key, %{owners: owners}}] -> owners -- replaced
+            [] -> []
           end
+
+        owners = for(owner <- skills, is_map_key(owner.files, uri), do: owner.uri) ++ others
 
         row = %{
           uri: uri,
           mime_type: file.mime_type,
           content: file.content,
-          digest: file.digest,
-          owners: owners
+          digest: Arbor.MCP.Skills.digest(file.content),
+          owners: Enum.uniq(owners)
         }
 
         {{:skill_file, uri}, row}
       end
 
-    :ets.insert(registry, [{{:skill, skill.uri}, entry} | files])
+    written = MapSet.new(files, fn {{:skill_file, uri}, _row} -> uri end)
 
-    if previous do
-      for {uri, _mime} <- previous.files, not is_map_key(skill.files, uri) do
-        disown(registry, uri, skill.uri)
-      end
-    end
+    dropped =
+      for {_uri, entry} <- previous,
+          {file, _mime} <- entry.files,
+          not MapSet.member?(written, file),
+          uniq: true,
+          do: file
 
+    {kept, emptied} = released(registry, dropped, replaced)
+    :ets.insert(registry, entries ++ files ++ kept)
+    Enum.each(emptied, &:ets.delete(registry, &1))
     :ok
   end
 
-  defp disown(registry, file, skill_uri) do
-    case :ets.lookup(registry, {:skill_file, file}) do
-      [{key, %{owners: owners} = row}] ->
-        case List.delete(owners, skill_uri) do
-          [] -> :ets.delete(registry, key)
-          rest -> :ets.insert(registry, {key, %{row | owners: rest}})
-        end
+  # The file rows that lose `owners`: those another skill still owns, with
+  # their new owner lists, and the keys of those nobody owns any more.
+  defp released(registry, files, owners) do
+    Enum.reduce(files, {[], []}, fn file, {kept, emptied} ->
+      case :ets.lookup(registry, {:skill_file, file}) do
+        [{key, row}] ->
+          case row.owners -- owners do
+            [] -> {kept, [key | emptied]}
+            rest -> {[{key, %{row | owners: rest}} | kept], emptied}
+          end
 
-      [] ->
-        true
-    end
+        [] ->
+          {kept, emptied}
+      end
+    end)
   end
 
   @doc false
@@ -323,8 +356,9 @@ defmodule Arbor.MCP.Server.Registry do
       for root <- enclosing_roots(uri),
           {:ok, entry} <- [lookup(registry, :skill, root <> "/SKILL.md")],
           file <- entry.files,
-          uniq: true,
           do: file
+
+    files = Enum.uniq_by(files, &elem(&1, 0))
 
     cond do
       files == [] -> :error
