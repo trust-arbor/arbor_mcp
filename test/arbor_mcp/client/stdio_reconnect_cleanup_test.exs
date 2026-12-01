@@ -161,8 +161,8 @@ defmodule Arbor.MCP.Client.StdioReconnectCleanupTest do
             client_cleanup_timeout: 1_000
           ],
           fn client ->
-            suspended = System.monotonic_time(:millisecond)
             hang_and_check_health(client, log)
+            suspended = System.monotonic_time(:millisecond)
 
             assert_receive {:reconnect, :cleanup_unconfirmed, ^client, metadata}, 10_000
             elapsed = System.monotonic_time(:millisecond) - suspended
@@ -307,6 +307,11 @@ defmodule Arbor.MCP.Client.StdioReconnectCleanupTest do
     [actor] = stdio_actors(client)
     send(client, :health_check)
     :ok = TestHelpers.wait_until(fn -> length(methods(log)) >= 2 end, timeout: 5_000)
+    # The client answers this only after it has finished the first health
+    # check, so the write through the actor is complete and the ping is on
+    # record as unanswered before the actor is stopped.
+    assert %{health_check_id: ping} = :sys.get_state(client)
+    refute is_nil(ping)
     true = :erlang.suspend_process(actor)
     send(client, :health_check)
     actor
