@@ -138,14 +138,13 @@ defmodule Arbor.MCP.HttpPlug do
   A request body may hold up to `:body_limit` bytes (default: `1_000_000`); a
   larger one is answered `413`. While the body is being read, the plug waits
   up to `:body_read_timeout_ms` milliseconds (default: `15_000`) for more of
-  it, and never past the request's own deadline. `:infinity` leaves that
-  deadline as the only bound.
+  it, and never to the request's own deadline: the wait ends a second before
+  it. `:infinity` leaves that as the only bound.
 
   The wait is Bandit's to apply. Over HTTP/1 it is the wait for each 64 KiB
   of the body. Over HTTP/2 it grows with the data that arrives, as long as
-  that averages 1 KiB a second. A body that stops arriving is answered `408`
-  when the wait ends before the request's deadline; an HTTP/1.x connection is
-  then closed. Plug.Cowboy does not take this option: it reads until the body
+  that averages 1 KiB a second. A body that stops arriving is answered `408`,
+  and an HTTP/1.x connection is then closed. Plug.Cowboy does not take this option: it reads until the body
   is complete or over the limit, and Cowboy's own `idle_timeout` (60 seconds
   by default) closes a connection on which nothing arrives, without an
   answer.
@@ -262,6 +261,10 @@ defmodule Arbor.MCP.HttpPlug do
   # One piece of a request body under Bandit's HTTP/1; the body read timeout
   # is the wait for each.
   @body_read_piece_bytes 65_536
+
+  # The time kept before a request's deadline to answer a body read that
+  # gave up.
+  @body_answer_reserve_ms 1_000
 
   # `cowboy_req:read_body/2` waits a second longer than the period it is
   # given, and a receive takes at most 2^32 - 1 ms.
@@ -2286,15 +2289,23 @@ defmodule Arbor.MCP.HttpPlug do
   defp adapter_read_options(_conn, read_opts, _limit, opts),
     do: body_read_timeout(read_opts, opts)
 
-  # A read waits `:body_read_timeout_ms` for more of the body, and never past
-  # the request's deadline: no answer is admitted after that. A read that
-  # gives up before the deadline can still be answered 408.
+  # A read waits `:body_read_timeout_ms` for more of the body. No answer is
+  # admitted after the request's deadline, so the wait ends a little before
+  # it, where a read that gives up can still be answered 408. A request with
+  # less time left than that reserve keeps what it has.
   defp body_read_timeout(read_opts, opts) do
+    read_opts = Keyword.replace_lazy(read_opts, :read_timeout, &before_deadline/1)
+
     case Map.get(opts, :body_read_timeout_ms, 15_000) do
       :infinity -> read_opts
       timeout -> Keyword.update(read_opts, :read_timeout, timeout, &min(&1, timeout))
     end
   end
+
+  defp before_deadline(remaining) when remaining > @body_answer_reserve_ms,
+    do: remaining - @body_answer_reserve_ms
+
+  defp before_deadline(remaining), do: remaining
 
   # Answers a request whose body is too large, did not arrive in time or
   # cannot be read. The connection closes only when `rest` is

@@ -219,7 +219,7 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
       assert read_opts[:read_timeout] == 200
     end
 
-    test "never reaches past the request's deadline" do
+    test "ends a second before the request's deadline" do
       runtime =
         RuntimeHTTPFixture.start(RuntimeHTTPFixture.EmptyHandler, request_timeout_ms: 5_000)
 
@@ -227,10 +227,10 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
       with_log(fn -> call_with_read({:error, :timeout}, opts) end)
 
       assert_received {:read_opts, read_opts}
-      assert read_opts[:read_timeout] in 1..5_000
+      assert read_opts[:read_timeout] in 1..4_000
     end
 
-    test ":infinity leaves the request's deadline as the only bound" do
+    test ":infinity leaves the request's deadline, less that second, as the only bound" do
       runtime =
         RuntimeHTTPFixture.start(RuntimeHTTPFixture.EmptyHandler, request_timeout_ms: 20_000)
 
@@ -238,7 +238,7 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
       with_log(fn -> call_with_read({:error, :timeout}, opts) end)
 
       assert_received {:read_opts, read_opts}
-      assert read_opts[:read_timeout] in 15_001..20_000
+      assert read_opts[:read_timeout] in 15_001..19_000
     end
 
     test "must be a positive integer or :infinity", %{runtime: runtime, opts: opts} do
@@ -307,6 +307,29 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
 
       assert {:closed, response} = result
       assert response =~ ~r/\AHTTP\/1\.1 408 /
+    end
+
+    # The request's deadline is nearer than the read timeout: the read gives
+    # up before it, while the 408 can still be sent.
+    test "over HTTP/2 a body that stops arriving gets 408 before a nearer request deadline" do
+      runtime =
+        RuntimeHTTPFixture.start(RuntimeHTTPFixture.EmptyHandler, request_timeout_ms: 1_500)
+
+      port = start_listener(runtime)
+      {:ok, conn} = Mint.HTTP.connect(:http, "127.0.0.1", port, protocols: [:http2])
+
+      headers = [
+        {"content-type", "application/json"},
+        {"accept", "application/json, text/event-stream"},
+        {"content-length", "20"}
+      ]
+
+      {:ok, conn, ref} = Mint.HTTP.request(conn, "POST", "/mcp", headers, :stream)
+      {:ok, conn} = Mint.HTTP.stream_request_body(conn, ref, ~s({"json))
+
+      response = collect_h2(conn, ref, %{status: nil, headers: [], body: ""})
+
+      assert response.status == 408
     end
 
     # Bandit's HTTP/1 waits the timeout for each 64 KiB piece, not for the

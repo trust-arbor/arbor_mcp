@@ -19,8 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`:body_read_timeout_ms`), where it could wait for the whole request
   timeout (one hour by default). Over HTTP/1 that is the wait for each
   64 KiB of the body; over HTTP/2 the wait grows with the data that arrives,
-  as long as it averages 1 KiB a second. A body that stops arriving is
-  answered 408, over HTTP/2 by the plug and over HTTP/1 by Bandit itself.
+  as long as it averages 1 KiB a second. The wait also ends a second before
+  the request's deadline, so that it can still be answered. A body that
+  stops arriving is answered 408, over HTTP/2 by the plug and over HTTP/1 by
+  Bandit itself.
   Before, an HTTP/2 client got a 500 when the request timeout passed, or no
   answer when Bandit's own idle timeout closed a quiet connection first. A
   client that sends a body more slowly than that needs
