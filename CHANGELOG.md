@@ -17,11 +17,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Arbor.MCP.Client.read_skill_file/4` uses the client's response cache again,
   as `read_resource/3` does. In 2.0.0-rc.9 it always fetched from the server.
   A copy from the cache that fails verification is fetched once more, within
-  the caller's timeout, before the failure is returned. A server that asks for input during a Skills request
-  is still refused without running the client's handlers.
+  the caller's timeout, before the failure is returned. A server that asks
+  for input during a Skills request is still refused without running the
+  client's handlers.
 - The official conformance harness's three Skills server scenarios
   (`sep-2640-skills-enumeration`, `-manifest`, `-directory`) run in the
   extension conformance gate and pass with no warnings or skips.
+
+### Fixed
+
+- `Arbor.MCP.HttpPlug` answered a body larger than `:body_limit` with 413 on
+  the conn from before it read the body and kept the connection open. Under
+  Bandit the connection then waited up to 15 s for the rest of the body, and
+  behind a proxy the next request on that connection could fail. The 413 now
+  goes out on the conn of the last read. While part of the body is unread, it
+  carries `connection: close` over HTTP/1.x (RFC 9110, 15.5.14). HTTP/2
+  forbids that header (RFC 9113, 8.2.2); there the answer ends only the
+  stream. A too large body that was read in full, by the adapter or by an
+  upstream plug as `:raw_body` or parsed params, still gets the 413 and leaves
+  the connection open.
+
+- Under Plug.Cowboy, a client that sent exactly one byte more than
+  `:body_limit` of a longer body and then waited got no answer until Cowboy's
+  idle timeout (60 s by default). It now gets the 413 at once.
+
+- A body read that stops with no more than `:body_limit` bytes is no longer
+  answered as a too large body. Bandit's HTTP/2 returns what it has when a
+  read times out, and the plug took any partial read for an oversized one.
+  Such a read, and an adapter's `{:error, :timeout}`, now get 408; any other
+  read error an adapter returns gets 400 instead of a 500. Both close an
+  HTTP/1.x connection. Neither Bandit nor Plug.Cowboy returns a read error.
+  On a Runtime mount the body read may take the whole request timeout, and
+  what a body that stalls for that long gets is unchanged: under Bandit's
+  HTTP/2 a 500 as an expired request, under its HTTP/1 Bandit's own 408, and
+  under Plug.Cowboy no answer, because Cowboy's idle timeout (60 s by
+  default) closes the connection first.
 
 ## [2.0.0-rc.9] — 2026-12-01
 
