@@ -31,8 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   client that sends a body more slowly than that needs
   `body_read_timeout_ms:` raised, or `:infinity`, which leaves only the
   bound before the request's deadline. Over HTTP/2 a client that sends
-  nothing for 60 s also needs the Bandit listener's own `read_timeout`
-  raised.
+  nothing for 60 s also needs the Bandit listener's own
+  `thousand_island_options: [read_timeout: ...]` raised.
   Plug.Cowboy ignores the option and behaves as before: Cowboy's idle
   timeout (60 s by default) closes a connection on which nothing arrives,
   without an answer.

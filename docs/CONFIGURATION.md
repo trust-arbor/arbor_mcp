@@ -1790,12 +1790,12 @@ limit on the whole transfer:
 
 - Over HTTP/1, Bandit waits that long for each 64 KiB of the body, so a body
   that keeps arriving at 64 KiB per timeout or faster is read in full. In a
-  chunked body each chunk is a piece of its own, however small, and the
-  read does not stop at the request deadline (`request_timeout_ms`). A
-  client that sends small chunks slowly can hold the connection past it,
-  until the body ends or passes `:body_limit`, which is then answered `500`
-  as an expired request, or until a chunk takes longer than the wait, which
-  Bandit answers `408`.
+  chunked body each chunk is a piece of its own, however small. Bandit does
+  not check the request deadline (`request_timeout_ms`) between pieces or
+  chunks, so a body that arrives slowly, most of all one in small chunks,
+  can hold the connection past it, until the body ends or passes
+  `:body_limit`, which is then answered `500` as an expired request, or
+  until a piece takes longer than the wait, which Bandit answers `408`.
 - Over HTTP/2, Bandit extends the wait as data arrives, as long as the data
   averages 1 KiB a second.
 
@@ -1803,7 +1803,8 @@ A body that stops arriving is then answered `408`: over HTTP/2 by the plug,
 over HTTP/1 by Bandit itself, which also closes the connection. One bound
 comes first when it is shorter: Bandit closes an HTTP/2 connection on which
 no frame arrives for the listener's own `read_timeout` (60 seconds by
-default), without an answer. And a request with only a few milliseconds left
+default, set with Bandit's `thousand_island_options: [read_timeout: ...]`),
+without an answer. And a request with only a few milliseconds left
 when the read starts can still expire first, and is then answered `500`.
 
 Under Plug.Cowboy this option has no effect. The adapter reads until the body is
