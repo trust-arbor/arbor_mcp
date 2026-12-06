@@ -139,15 +139,16 @@ defmodule Arbor.MCP.HttpPlug do
   larger one is answered `413`. While the body is being read, the plug waits
   up to `:body_read_timeout_ms` milliseconds (default: `15_000`) for more of
   it, and never to the request's own deadline: the wait ends a second before
-  it. `:infinity` leaves that as the only bound.
+  it, or sooner for a request with under four seconds left. `:infinity`
+  leaves that as the only bound.
 
   The wait is Bandit's to apply. Over HTTP/1 it is the wait for each 64 KiB
   of the body. Over HTTP/2 it grows with the data that arrives, as long as
   that averages 1 KiB a second. A body that stops arriving is answered `408`,
-  and an HTTP/1.x connection is then closed. Plug.Cowboy does not take this option: it reads until the body
-  is complete or over the limit, and Cowboy's own `idle_timeout` (60 seconds
-  by default) closes a connection on which nothing arrives, without an
-  answer.
+  and an HTTP/1.x connection is then closed. Under Plug.Cowboy this option
+  has no effect: it reads until the body is complete or over the limit, and
+  Cowboy's own `idle_timeout` (60 seconds by default) closes a connection on
+  which nothing arrives, without an answer.
 
   ### Deprecated HTTP+SSE (`:legacy_http_sse`, `:sse_mode`)
 
@@ -2291,8 +2292,8 @@ defmodule Arbor.MCP.HttpPlug do
 
   # A read waits `:body_read_timeout_ms` for more of the body. No answer is
   # admitted after the request's deadline, so the wait ends a little before
-  # it, where a read that gives up can still be answered 408. A request with
-  # less time left than that reserve keeps what it has.
+  # it, where a read that gives up can still be answered 408: a second
+  # before, or a quarter of the time left when that is less.
   defp body_read_timeout(read_opts, opts) do
     read_opts = Keyword.replace_lazy(read_opts, :read_timeout, &before_deadline/1)
 
@@ -2302,10 +2303,10 @@ defmodule Arbor.MCP.HttpPlug do
     end
   end
 
-  defp before_deadline(remaining) when remaining > @body_answer_reserve_ms,
-    do: remaining - @body_answer_reserve_ms
-
-  defp before_deadline(remaining), do: remaining
+  defp before_deadline(remaining) do
+    reserve = min(@body_answer_reserve_ms, div(remaining, 4))
+    max(remaining - reserve, 1)
+  end
 
   # Answers a request whose body is too large, did not arrive in time or
   # cannot be read. The connection closes only when `rest` is

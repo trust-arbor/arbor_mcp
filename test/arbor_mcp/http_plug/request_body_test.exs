@@ -230,6 +230,18 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
       assert read_opts[:read_timeout] in 1..4_000
     end
 
+    test "keeps a quarter of a short time left" do
+      runtime =
+        RuntimeHTTPFixture.start(RuntimeHTTPFixture.EmptyHandler, request_timeout_ms: 1_200)
+
+      opts = init(runtime, [])
+      with_log(fn -> call_with_read({:error, :timeout}, opts) end)
+
+      # Three quarters of at most 1_200 ms, and no cliff near one second.
+      assert_received {:read_opts, read_opts}
+      assert read_opts[:read_timeout] in 300..900
+    end
+
     test ":infinity leaves the request's deadline, less that second, as the only bound" do
       runtime =
         RuntimeHTTPFixture.start(RuntimeHTTPFixture.EmptyHandler, request_timeout_ms: 20_000)
@@ -336,13 +348,16 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
     # body: this one takes longer than the timeout and never pauses that long.
     test "over HTTP/1.1 a body that keeps arriving may take longer than the timeout",
          %{runtime: runtime} do
-      port = start_listener(runtime, body_read_timeout_ms: 1_000, body_limit: 200_000)
+      port = start_listener(runtime, body_read_timeout_ms: 1_500, body_limit: 250_000)
       {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false])
 
-      :ok = :gen_tcp.send(socket, [post_head(150_000), :binary.copy("x", 70_000)])
-      Process.sleep(700)
+      # 1_800 ms in all, and 600 ms at most between pieces.
+      :ok = :gen_tcp.send(socket, [post_head(210_000), :binary.copy("x", 70_000)])
+      Process.sleep(600)
       :ok = :gen_tcp.send(socket, :binary.copy("x", 70_000))
-      Process.sleep(700)
+      Process.sleep(600)
+      :ok = :gen_tcp.send(socket, :binary.copy("x", 60_000))
+      Process.sleep(600)
       :ok = :gen_tcp.send(socket, :binary.copy("x", 10_000))
 
       # The body is read: it is not JSON, so the answer is the parse error.
@@ -401,11 +416,12 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
           "content-length: 2\r\n\r\n"
         ])
 
-      # Five read timeouts long.
+      # Cowboy is in the read once it has said so. Then five read timeouts.
+      first = read_until(socket, ~r/HTTP\/1\.1 100 .*\r\n\r\n/s)
       Process.sleep(500)
       :ok = :gen_tcp.send(socket, "xx")
 
-      received = read_until(socket, ~r/HTTP\/1\.1 400 .*\r\n\r\n/s)
+      received = read_until(socket, ~r/HTTP\/1\.1 400 .*\r\n\r\n/s, first)
       assert length(Regex.scan(~r/HTTP\/1\.1 100 /, received)) == 1
     end
 

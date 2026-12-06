@@ -1773,8 +1773,9 @@ writes or the request deadline expires.
 `:body_limit` (default `1_000_000` bytes) bounds a request body; a larger one
 is answered `413`. `:body_read_timeout_ms` (default `15_000`, a positive
 integer or `:infinity`) bounds how long a read waits for more of the body. The
-wait also ends one second before the request deadline, so that the read can
-still be answered; `:infinity` leaves that as the only bound. Set either on an `Arbor.MCP.HttpPlug` mount or in an owned
+wait also ends one second before the request deadline (a quarter of the time
+left, when under four seconds are left), so that the read can still be
+answered; `:infinity` leaves that as the only bound. Set either on an `Arbor.MCP.HttpPlug` mount or in an owned
 server's `http:` options.
 
 ```elixir
@@ -1796,10 +1797,9 @@ A body that stops arriving is then answered `408`: over HTTP/2 by the plug,
 over HTTP/1 by Bandit itself, which also closes the connection. One bound
 comes first when it is shorter: Bandit closes an HTTP/2 connection on which
 no frame arrives for the listener's own `read_timeout` (60 seconds by
-default), without an answer. A request with less than a second left to its
-deadline when the read starts can end as an expired request (`500`).
+default), without an answer.
 
-Plug.Cowboy does not take this option. Its adapter reads until the body is
+Under Plug.Cowboy this option has no effect. The adapter reads until the body is
 complete or over the limit, and Cowboy's `idle_timeout` (60 seconds by
 default) closes a connection on which nothing arrives, without an answer; set
 that option on the Cowboy listener to shorten it. Over HTTP/2 other streams on
