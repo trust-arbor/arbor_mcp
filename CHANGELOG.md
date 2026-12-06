@@ -54,8 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A `:prefer_modern` Streamable HTTP client with `use_sse: true` (the
-  default) failed to connect to a server that accepts `server/discover` and never answers it (a
-  `202`, say): after 500 ms the probe ended as
+  default) failed to connect to a server that accepts `server/discover` and
+  never answers it (a `202`, say): after 500 ms the probe ended as
   `{:era_probe_failed, {:transport_error, :waiting_for_session}}`, which is
   not evidence of a legacy server, where it should have ended as a probe
   timeout at `:era_probe_timeout` (2 s by default) and fallen back to

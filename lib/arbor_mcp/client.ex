@@ -3198,9 +3198,6 @@ defmodule Arbor.MCP.Client do
     prune_legacy_posts(RequestHandler.drop_pending(state, request_id))
   end
 
-  # A POST that failed at or after its caller's deadline is the caller's
-  # timeout, answered as a synchronous send was, and is cancelled on the
-  # server: the client's own timeout timer finds nothing left to cancel.
   # Whether the :DOWN of a POST task is still to come. A task that has ended
   # isn't proof that it came: a task that ends at once (one an open circuit
   # refused, say) can be gone before its :DOWN is delivered, with its result
@@ -3225,6 +3222,9 @@ defmodule Arbor.MCP.Client do
     RequestHandler.drop_pending(state, request_id)
   end
 
+  # A POST that failed at or after its caller's deadline is the caller's
+  # timeout, answered as a synchronous send was, and is cancelled on the
+  # server: the client's own timeout timer finds nothing left to cancel.
   defp fail_async_post_request(state, request_id, reason, deadline \\ nil) do
     timed_out? =
       reason != :deadline_expired and is_integer(deadline) and Deadline.expired?(deadline)
