@@ -7,9 +7,14 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
   read in full, by the adapter or by an upstream plug, leaves nothing on the
   connection, which then stays open. HTTP/2 forbids the `connection` header
   (RFC 9113, section 8.2.2); there the answer ends the stream.
+
+  A read that stops short of the limit is a timeout (408), not a too large
+  body: Bandit's HTTP/2 returns what it has when the read times out.
   """
 
   use ExUnit.Case, async: true
+
+  import ExUnit.CaptureLog
 
   alias Arbor.MCP.HttpPlug
   alias Arbor.MCP.Test.RuntimeHTTPFixture
@@ -20,15 +25,19 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
   # the body before it serves the next request or closes the connection.
   @deadline 5_000
 
-  # The Plug test adapter, except that reading the request body fails.
-  defmodule UnreadableBodyAdapter do
+  # The Plug test adapter, except that reading the request body gives the
+  # result the test put in the payload under `:scripted_read`.
+  defmodule ScriptedBodyAdapter do
     @moduledoc false
     @behaviour Plug.Conn.Adapter
 
     alias Plug.Adapters.Test.Conn, as: TestAdapter
 
     @impl true
-    def read_req_body(_payload, _opts), do: {:error, :timeout}
+    def read_req_body(%{scripted_read: {:error, reason}}, _opts), do: {:error, reason}
+
+    def read_req_body(%{scripted_read: {:more, data}} = payload, _opts),
+      do: {:more, data, payload}
 
     @impl true
     defdelegate send_resp(payload, status, headers, body), to: TestAdapter
@@ -95,9 +104,9 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
     assert response =~ "Request body too large"
   end
 
-  test "over HTTP/2 a too large body gets 413 without a connection header", %{
-    runtime: runtime
-  } do
+  # Bandit drops a `connection` header from an HTTP/2 response itself, so
+  # this cannot show that the plug leaves it out; the protocol tests below do.
+  test "over HTTP/2 a too large body gets 413 on its stream", %{runtime: runtime} do
     port = start_listener(runtime)
     {:ok, conn} = Mint.HTTP.connect(:http, "127.0.0.1", port, protocols: [:http2])
     assert Mint.HTTP.protocol(conn) == :http2
@@ -114,7 +123,6 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
     response = collect_h2(conn, ref, %{status: nil, headers: [], body: ""})
 
     assert response.status == 413
-    refute List.keymember?(response.headers, "connection", 0)
     assert response.body == "Request body too large"
   end
 
@@ -130,18 +138,126 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
     assert Plug.Conn.get_resp_header(conn, "connection") == []
   end
 
+  for protocol <- [:"HTTP/1", :"HTTP/1.0", :"HTTP/1.1"] do
+    test "over #{protocol} an unread rest closes the connection", %{opts: opts} do
+      conn = call_with_protocol(unquote(protocol), :binary.copy("x", @body_limit + 2), opts)
+
+      assert conn.status == 413
+      assert Plug.Conn.get_resp_header(conn, "connection") == ["close"]
+    end
+  end
+
+  test "over HTTP/2 an unread rest sets no connection header", %{opts: opts} do
+    conn = call_with_protocol(:"HTTP/2", :binary.copy("x", @body_limit + 2), opts)
+
+    assert conn.status == 413
+    assert conn.resp_body == "Request body too large"
+    assert Plug.Conn.get_resp_header(conn, "connection") == []
+  end
+
+  test "a read that stops short of the limit gets 408 and closes the connection", %{
+    opts: opts
+  } do
+    conn = call_with_read({:more, ~s({"json)}, opts)
+
+    assert conn.status == 408
+    assert conn.resp_body == "Request timeout"
+    assert Plug.Conn.get_resp_header(conn, "connection") == ["close"]
+  end
+
+  test "a read that stops with exactly the limit gets 408", %{opts: opts} do
+    conn = call_with_read({:more, :binary.copy("x", @body_limit)}, opts)
+
+    assert conn.status == 408
+  end
+
+  test "a read that stops past the limit gets 413 and closes the connection", %{opts: opts} do
+    conn = call_with_read({:more, :binary.copy("x", @body_limit + 1)}, opts)
+
+    assert conn.status == 413
+    assert Plug.Conn.get_resp_header(conn, "connection") == ["close"]
+  end
+
+  test "a body read that times out gets 408 and closes the connection", %{opts: opts} do
+    {conn, log} = with_log(fn -> call_with_read({:error, :timeout}, opts) end)
+
+    assert conn.status == 408
+    assert conn.resp_body == "Request timeout"
+    assert Plug.Conn.get_resp_header(conn, "connection") == ["close"]
+    assert log =~ "Failed to read MCP request body"
+  end
+
   test "an unreadable body gets 400 and closes the connection", %{opts: opts} do
-    conn =
-      Plug.Test.conn(:post, "/mcp", "{}")
-      |> Plug.Conn.put_req_header("content-type", "application/json")
-      |> then(fn %Plug.Conn{adapter: {_adapter, payload}} = conn ->
-        %{conn | adapter: {UnreadableBodyAdapter, payload}}
-      end)
-      |> HttpPlug.call(opts)
+    {conn, log} = with_log(fn -> call_with_read({:error, :protocol_error}, opts) end)
 
     assert conn.status == 400
     assert conn.resp_body == "Invalid request body"
     assert Plug.Conn.get_resp_header(conn, "connection") == ["close"]
+    assert log =~ "Failed to read MCP request body"
+  end
+
+  describe "under Cowboy" do
+    setup %{runtime: runtime} do
+      ref = {__MODULE__, System.unique_integer([:positive])}
+
+      {:ok, _pid} =
+        Plug.Cowboy.http(
+          HttpPlug,
+          [runtime: runtime, path: "/mcp", body_limit: @body_limit],
+          ip: {127, 0, 0, 1},
+          port: 0,
+          ref: ref
+        )
+
+      on_exit(fn ->
+        try do
+          Plug.Cowboy.shutdown(ref)
+        catch
+          :exit, _reason -> :ok
+        end
+      end)
+
+      %{port: :ranch.get_port(ref)}
+    end
+
+    # The adapter keeps reading while exactly `:length` bytes have arrived,
+    # so a read for one byte past the limit never returned here.
+    test "one byte past the limit of a longer body gets 413 and the connection closes at once",
+         %{port: port} do
+      {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false])
+      :ok = :gen_tcp.send(socket, [post_head(1_000_000), :binary.copy("x", @body_limit + 1)])
+
+      started = System.monotonic_time(:millisecond)
+      assert {:closed, response} = read_until_closed(socket, started + @deadline, "")
+
+      assert response =~ ~r/\AHTTP\/1\.1 413 /
+      assert response =~ ~r/\r\nconnection: close\r\n/i
+    end
+
+    test "a whole body one byte past the limit gets 413 and keeps the connection", %{port: port} do
+      {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false])
+      body = :binary.copy("x", @body_limit + 1)
+      :ok = :gen_tcp.send(socket, [post_head(byte_size(body)), body])
+
+      assert {:ok, response} = :gen_tcp.recv(socket, 0, @deadline)
+      assert response =~ ~r/\AHTTP\/1\.1 413 /
+      refute response =~ ~r/\r\nconnection: close\r\n/i
+
+      # The connection serves a second request.
+      :ok = :gen_tcp.send(socket, [post_head(byte_size(body)), body])
+      assert {:ok, second} = :gen_tcp.recv(socket, 0, @deadline)
+      assert second =~ ~r/\AHTTP\/1\.1 413 /
+    end
+
+    test "a body of exactly the limit is read", %{port: port} do
+      {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false])
+      body = :binary.copy("x", @body_limit)
+      :ok = :gen_tcp.send(socket, [post_head(byte_size(body)), body])
+
+      # Not JSON, so the plug answers the parse error, not 413.
+      assert {:ok, response} = :gen_tcp.recv(socket, 0, @deadline)
+      assert response =~ ~r/\AHTTP\/1\.1 400 /
+    end
   end
 
   test "a too large body read by an upstream plug gets 413 and keeps the connection", %{
@@ -176,6 +292,34 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
     assert conn.status == 413
     assert conn.resp_body == "Request body too large"
     assert Plug.Conn.get_resp_header(conn, "connection") == []
+  end
+
+  defp post_head(content_length) do
+    [
+      "POST /mcp HTTP/1.1\r\n",
+      "host: 127.0.0.1\r\n",
+      "content-type: application/json\r\n",
+      "accept: application/json, text/event-stream\r\n",
+      "content-length: #{content_length}\r\n\r\n"
+    ]
+  end
+
+  defp call_with_protocol(protocol, body, opts) do
+    Plug.Test.conn(:post, "/mcp", body)
+    |> Plug.Conn.put_req_header("content-type", "application/json")
+    |> then(fn %Plug.Conn{adapter: {adapter, payload}} = conn ->
+      %{conn | adapter: {adapter, %{payload | http_protocol: protocol}}}
+    end)
+    |> HttpPlug.call(opts)
+  end
+
+  defp call_with_read(result, opts) do
+    Plug.Test.conn(:post, "/mcp", "{}")
+    |> Plug.Conn.put_req_header("content-type", "application/json")
+    |> then(fn %Plug.Conn{adapter: {_adapter, payload}} = conn ->
+      %{conn | adapter: {ScriptedBodyAdapter, Map.put(payload, :scripted_read, result)}}
+    end)
+    |> HttpPlug.call(opts)
   end
 
   defp start_listener(runtime) do
