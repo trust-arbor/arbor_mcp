@@ -201,6 +201,7 @@ defmodule Arbor.MCP.HttpPlugTest do
       assert config.allowed_origins == []
       assert config.allowed_hosts == :any
       assert config.body_limit == 1_000_000
+      assert config.body_read_timeout_ms == 15_000
       assert config.handler_opts == []
       refute Map.has_key?(config, :handler_call_timeout)
       assert config.subscription_max_message_bytes == nil

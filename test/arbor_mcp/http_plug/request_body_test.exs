@@ -9,7 +9,9 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
   (RFC 9113, section 8.2.2); there the answer ends the stream.
 
   A read that stops short of the limit is a timeout (408), not a too large
-  body: Bandit's HTTP/2 returns what it has when the read times out.
+  body: Bandit's HTTP/2 returns what it has when the read times out. A read
+  waits `:body_read_timeout_ms` for more of the body, and never past the
+  request's own deadline.
   """
 
   use ExUnit.Case, async: true
@@ -34,10 +36,14 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
     alias Plug.Adapters.Test.Conn, as: TestAdapter
 
     @impl true
-    def read_req_body(%{scripted_read: {:error, reason}}, _opts), do: {:error, reason}
+    def read_req_body(%{scripted_read: result} = payload, opts) do
+      send(self(), {:read_opts, opts})
 
-    def read_req_body(%{scripted_read: {:more, data}} = payload, _opts),
-      do: {:more, data, payload}
+      case result do
+        {:error, reason} -> {:error, reason}
+        {:more, data} -> {:more, data, payload}
+      end
+    end
 
     @impl true
     defdelegate send_resp(payload, status, headers, body), to: TestAdapter
@@ -196,6 +202,97 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
     assert log =~ "Failed to read MCP request body"
   end
 
+  describe ":body_read_timeout_ms" do
+    test "is 15 s by default", %{opts: opts} do
+      with_log(fn -> call_with_read({:error, :timeout}, opts) end)
+
+      assert_received {:read_opts, read_opts}
+      assert read_opts[:read_timeout] == 15_000
+    end
+
+    test "bounds how long a read waits", %{runtime: runtime} do
+      opts = init(runtime, body_read_timeout_ms: 200)
+      with_log(fn -> call_with_read({:error, :timeout}, opts) end)
+
+      assert_received {:read_opts, read_opts}
+      assert read_opts[:read_timeout] == 200
+    end
+
+    test "never reaches past the request's deadline" do
+      runtime =
+        RuntimeHTTPFixture.start(RuntimeHTTPFixture.EmptyHandler, request_timeout_ms: 5_000)
+
+      opts = init(runtime, [])
+      with_log(fn -> call_with_read({:error, :timeout}, opts) end)
+
+      assert_received {:read_opts, read_opts}
+      assert read_opts[:read_timeout] <= 5_000
+    end
+
+    test ":infinity leaves the request's deadline as the only bound", %{runtime: runtime} do
+      opts = init(runtime, body_read_timeout_ms: :infinity)
+      with_log(fn -> call_with_read({:error, :timeout}, opts) end)
+
+      assert_received {:read_opts, read_opts}
+      assert read_opts[:read_timeout] > 15_000
+    end
+
+    test "must be a positive integer or :infinity", %{runtime: runtime} do
+      for invalid <- [0, -1, 1.5, "15", nil] do
+        assert_raise ArgumentError, ~r/:body_read_timeout_ms/, fn ->
+          init(runtime, body_read_timeout_ms: invalid)
+        end
+      end
+    end
+
+    test "reaches the mount from owned and borrowed server configuration" do
+      for ownership <- [:owned, :borrowed] do
+        assert {:ok, %{plug_options: plug}} =
+                 Arbor.MCP.Server.HTTP.Config.new(
+                   [transport: :http, http_adapter: :bandit, body_read_timeout_ms: 40],
+                   ownership
+                 )
+
+        assert plug[:body_read_timeout_ms] == 40
+      end
+    end
+
+    # These two wait for the timeout itself.
+    test "over HTTP/2 a body that stops arriving gets 408", %{runtime: runtime} do
+      port = start_listener(runtime, body_read_timeout_ms: 200)
+      {:ok, conn} = Mint.HTTP.connect(:http, "127.0.0.1", port, protocols: [:http2])
+
+      headers = [
+        {"content-type", "application/json"},
+        {"accept", "application/json, text/event-stream"},
+        {"content-length", "20"}
+      ]
+
+      {:ok, conn, ref} = Mint.HTTP.request(conn, "POST", "/mcp", headers, :stream)
+      {:ok, conn} = Mint.HTTP.stream_request_body(conn, ref, ~s({"json))
+
+      response = collect_h2(conn, ref, %{status: nil, headers: [], body: ""})
+
+      assert response.status == 408
+      assert response.body == "Request timeout"
+    end
+
+    test "over HTTP/1.1 a body that stops arriving gets Bandit's 408 and the connection closes",
+         %{runtime: runtime} do
+      port = start_listener(runtime, body_read_timeout_ms: 200)
+      {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false])
+      :ok = :gen_tcp.send(socket, [post_head(20), ~s({"json)])
+
+      {result, _log} =
+        with_log(fn ->
+          read_until_closed(socket, System.monotonic_time(:millisecond) + @deadline, "")
+        end)
+
+      assert {:closed, response} = result
+      assert response =~ ~r/\AHTTP\/1\.1 408 /
+    end
+  end
+
   describe "under Cowboy" do
     setup %{runtime: runtime} do
       ref = {__MODULE__, System.unique_integer([:positive])}
@@ -318,11 +415,15 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
     |> HttpPlug.call(opts)
   end
 
-  defp start_listener(runtime) do
+  defp init(runtime, opts) do
+    HttpPlug.init([runtime: runtime, path: "/mcp", body_limit: @body_limit] ++ opts)
+  end
+
+  defp start_listener(runtime, opts \\ []) do
     listener =
       start_supervised!(
         {Bandit,
-         plug: {HttpPlug, runtime: runtime, path: "/mcp", body_limit: @body_limit},
+         plug: {HttpPlug, [runtime: runtime, path: "/mcp", body_limit: @body_limit] ++ opts},
          ip: {127, 0, 0, 1},
          port: 0,
          startup_log: false},

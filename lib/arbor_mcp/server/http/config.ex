@@ -28,6 +28,7 @@ defmodule Arbor.MCP.Server.HTTP.Config do
     :sse_mode,
     :validate_origin,
     :body_limit,
+    :body_read_timeout_ms,
     :oauth_enabled,
     :auth_config,
     :scope_mapper,

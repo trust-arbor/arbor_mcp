@@ -133,6 +133,18 @@ defmodule Arbor.MCP.HttpPlug do
   `Arbor.MCP.Server.Transport` with a localhost bind get this allow-list by
   default.
 
+  ### Request bodies (`:body_limit`, `:body_read_timeout_ms`)
+
+  A request body may hold up to `:body_limit` bytes (default: `1_000_000`); a
+  larger one is answered `413`. While the body is being read, the plug waits
+  up to `:body_read_timeout_ms` milliseconds (default: `15_000`) for more of
+  it, and never past the request's own deadline. `:infinity` leaves that
+  deadline as the only bound. A body that stops arriving is answered `408`
+  under Bandit. Plug.Cowboy keeps reading until Cowboy's own `idle_timeout`
+  (60 seconds by default) closes the connection without an answer, whatever
+  this option says. When either answer leaves part of the body unread, an
+  HTTP/1.x connection is closed.
+
   ### Deprecated HTTP+SSE (`:legacy_http_sse`, `:sse_mode`)
 
   `:legacy_http_sse` explicitly enables the standalone GET transport used by
@@ -295,6 +307,7 @@ defmodule Arbor.MCP.HttpPlug do
       allowed_hosts: Keyword.get(opts, :allowed_hosts, :any),
       validate_origin: Keyword.get(opts, :validate_origin, true),
       body_limit: Keyword.get(opts, :body_limit, 1_000_000),
+      body_read_timeout_ms: body_read_timeout!(Keyword.get(opts, :body_read_timeout_ms, 15_000)),
       oauth_enabled: Keyword.get(opts, :oauth_enabled, false),
       auth_config: Keyword.get(opts, :auth_config, %{}),
       # Keep the default data-only so `plug Arbor.MCP.HttpPlug, ...` can safely
@@ -2194,11 +2207,12 @@ defmodule Arbor.MCP.HttpPlug do
   # `:more` with more than the limit is a too large body. `:more` with no
   # more than the limit is a read that timed out: Bandit's HTTP/2 returns
   # what it has then. Its HTTP/1 raises and answers 408 itself, and
-  # Plug.Cowboy reads again until Cowboy's idle timeout ends the connection.
+  # Plug.Cowboy reads again, for the same time each turn, until Cowboy's
+  # idle timeout ends the connection.
   defp read_or_cached_body(conn, opts) do
     body_limit = Map.get(opts, :body_limit, 1_000_000)
 
-    with {:ok, read_opts} <- runtime_read_options(conn, body_limit + 1) do
+    with {:ok, read_opts} <- runtime_read_options(conn, body_limit + 1, opts) do
       case read_body(conn, adapter_read_options(conn, read_opts, body_limit)) do
         {:ok, "", conn} ->
           parsed_json_body(conn, body_limit)
@@ -2272,20 +2286,32 @@ defmodule Arbor.MCP.HttpPlug do
     end
   end
 
+  # A read waits `:body_read_timeout_ms` for more of the body, and never past
+  # the request's deadline: no answer is admitted after that. A read that
+  # gives up before the deadline can still be answered 408.
   defp runtime_read_options(
          %Plug.Conn{private: %{arbor_mcp_http_binding: binding, arbor_mcp_runtime: runtime}},
-         limit
+         limit,
+         opts
        ) do
     with {:ok, proof} <- HTTPWriterBinding.validate(binding, runtime),
          remaining = proof.deadline - System.monotonic_time(:millisecond),
          true <- remaining > 0 do
-      {:ok, [length: limit, read_length: limit, read_timeout: remaining]}
+      {:ok, [length: limit, read_length: limit, read_timeout: body_read_timeout(opts, remaining)]}
     else
       _expired -> {:error, :http_invocation_closed}
     end
   end
 
-  defp runtime_read_options(_conn, limit), do: {:ok, [length: limit, read_length: limit]}
+  defp runtime_read_options(_conn, limit, _opts),
+    do: {:ok, [length: limit, read_length: limit]}
+
+  defp body_read_timeout(opts, remaining) do
+    case Map.get(opts, :body_read_timeout_ms, 15_000) do
+      :infinity -> remaining
+      timeout -> min(timeout, remaining)
+    end
+  end
 
   defp parsed_json_body(
          %Plug.Conn{
@@ -3710,6 +3736,15 @@ defmodule Arbor.MCP.HttpPlug do
     raise ArgumentError,
           ":subscription_keepalive_interval_ms must be a positive integer or :infinity, " <>
             "got: #{inspect(interval)}"
+  end
+
+  defp body_read_timeout!(:infinity), do: :infinity
+  defp body_read_timeout!(timeout) when is_integer(timeout) and timeout > 0, do: timeout
+
+  defp body_read_timeout!(timeout) do
+    raise ArgumentError,
+          ":body_read_timeout_ms must be a positive integer or :infinity, " <>
+            "got: #{inspect(timeout)}"
   end
 
   defp request_keepalive_interval!(:infinity), do: :infinity

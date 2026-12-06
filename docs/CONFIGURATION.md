@@ -1768,6 +1768,28 @@ setting does not change JSON responses or the original request deadline. On
 Bandit, a quiet disconnect on a JSON response is detected only when the server
 writes or the request deadline expires.
 
+### Request bodies
+
+`:body_limit` (default `1_000_000` bytes) bounds a request body; a larger one
+is answered `413`. `:body_read_timeout_ms` (default `15_000`, a positive
+integer or `:infinity`) bounds how long a read waits for more of the body. It
+never reaches past the request deadline, and `:infinity` leaves that deadline
+as the only bound. Set either on an `Arbor.MCP.HttpPlug` mount or in an owned
+server's `http:` options.
+
+```elixir
+plug Arbor.MCP.HttpPlug,
+  runtime: MyApp.MCPRuntime,
+  body_limit: 256_000,
+  body_read_timeout_ms: 5_000
+```
+
+A body that stops arriving is answered `408` under Bandit: over HTTP/2 by the
+plug, over HTTP/1 by Bandit itself, which also closes the connection. Under
+Plug.Cowboy the adapter keeps reading, and Cowboy's `idle_timeout` (60 seconds
+by default) closes the connection without an answer; set that option on the
+Cowboy listener to shorten it.
+
 ## Legacy notifications (MCP 2024-11-05 through 2025-11-25)
 
 Legacy peers deliver `notifications/tools/list_changed`,
