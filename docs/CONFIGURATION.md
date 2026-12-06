@@ -1789,7 +1789,10 @@ The wait is Bandit's to apply, and it is a wait for more of the body, not a
 limit on the whole transfer:
 
 - Over HTTP/1, Bandit waits that long for each 64 KiB of the body, so a body
-  that keeps arriving at 64 KiB per timeout or faster is read in full.
+  that keeps arriving at 64 KiB per timeout or faster is read in full. In a
+  chunked body each chunk is a piece of its own, however small, so a client
+  that sends small chunks slowly can hold the request until its deadline
+  (`request_timeout_ms`), and is then answered `500`.
 - Over HTTP/2, Bandit extends the wait as data arrives, as long as the data
   averages 1 KiB a second.
 
