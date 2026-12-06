@@ -239,14 +239,13 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
       body = :binary.copy("x", @body_limit + 1)
       :ok = :gen_tcp.send(socket, [post_head(byte_size(body)), body])
 
-      assert {:ok, response} = :gen_tcp.recv(socket, 0, @deadline)
+      response = read_response(socket)
       assert response =~ ~r/\AHTTP\/1\.1 413 /
       refute response =~ ~r/\r\nconnection: close\r\n/i
 
       # The connection serves a second request.
       :ok = :gen_tcp.send(socket, [post_head(byte_size(body)), body])
-      assert {:ok, second} = :gen_tcp.recv(socket, 0, @deadline)
-      assert second =~ ~r/\AHTTP\/1\.1 413 /
+      assert read_response(socket) =~ ~r/\AHTTP\/1\.1 413 /
     end
 
     test "a body of exactly the limit is read", %{port: port} do
@@ -255,8 +254,7 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
       :ok = :gen_tcp.send(socket, [post_head(byte_size(body)), body])
 
       # Not JSON, so the plug answers the parse error, not 413.
-      assert {:ok, response} = :gen_tcp.recv(socket, 0, @deadline)
-      assert response =~ ~r/\AHTTP\/1\.1 400 /
+      assert read_response(socket) =~ ~r/\AHTTP\/1\.1 400 /
     end
   end
 
@@ -307,9 +305,7 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
   defp call_with_protocol(protocol, body, opts) do
     Plug.Test.conn(:post, "/mcp", body)
     |> Plug.Conn.put_req_header("content-type", "application/json")
-    |> then(fn %Plug.Conn{adapter: {adapter, payload}} = conn ->
-      %{conn | adapter: {adapter, %{payload | http_protocol: protocol}}}
-    end)
+    |> Plug.Test.put_http_protocol(protocol)
     |> HttpPlug.call(opts)
   end
 
@@ -335,6 +331,19 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
 
     {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
     port
+  end
+
+  # One whole HTTP/1.1 response: the head, then `content-length` bytes.
+  defp read_response(socket, received \\ "") do
+    with [head, body] <- String.split(received, "\r\n\r\n", parts: 2),
+         [_, length] <- Regex.run(~r/\r\ncontent-length: (\d+)/i, head),
+         true <- byte_size(body) >= String.to_integer(length) do
+      received
+    else
+      _incomplete ->
+        assert {:ok, data} = :gen_tcp.recv(socket, 0, @deadline)
+        read_response(socket, received <> data)
+    end
   end
 
   defp read_until_closed(socket, deadline, received) do

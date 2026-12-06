@@ -24,15 +24,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `:body_limit` of a longer body and then waited got no answer until Cowboy's
   idle timeout (60 s by default). It now gets the 413 at once.
 
-- A body read that stops before `:body_limit` is no longer answered as a too
-  large body. Bandit's HTTP/2 returns what it has when a read times out, and
-  the plug took any partial read for an oversized one. Such a read, and an
-  adapter's `{:error, :timeout}`, now get 408; any other read error an adapter
-  returns gets 400 instead of a 500. Both close an HTTP/1.x connection.
-  Neither Bandit nor Plug.Cowboy returns a read error (they raise or exit),
-  and on a Runtime mount the body read may take the whole request timeout, so
-  a body that stalls for that long is still answered 500 as an expired
-  request.
+- A body read that stops with no more than `:body_limit` bytes is no longer
+  answered as a too large body. Bandit's HTTP/2 returns what it has when a
+  read times out, and the plug took any partial read for an oversized one.
+  Such a read, and an adapter's `{:error, :timeout}`, now get 408; any other
+  read error an adapter returns gets 400 instead of a 500. Both close an
+  HTTP/1.x connection. Neither Bandit nor Plug.Cowboy returns a read error.
+  On a Runtime mount the body read may take the whole request timeout, and
+  what a body that stalls for that long gets is unchanged: under Bandit's
+  HTTP/2 a 500 as an expired request, under its HTTP/1 Bandit's own 408, and
+  under Plug.Cowboy no answer, because Cowboy's idle timeout (60 s by
+  default) closes the connection first.
 
 ## [2.0.0-rc.9] — 2026-12-01
 

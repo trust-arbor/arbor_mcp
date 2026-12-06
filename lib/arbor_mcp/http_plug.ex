@@ -2191,9 +2191,10 @@ defmodule Arbor.MCP.HttpPlug do
   # that the answer goes out on the adapter's current state. A failed read
   # returns no conn, so its answer goes out on the conn from before the read.
   #
-  # `:more` with more than the limit is a too large body. `:more` with less
-  # is a read that timed out: Bandit's HTTP/2 returns what it has then, where
-  # its HTTP/1 and Cowboy raise or exit.
+  # `:more` with more than the limit is a too large body. `:more` with no
+  # more than the limit is a read that timed out: Bandit's HTTP/2 returns
+  # what it has then. Its HTTP/1 raises and answers 408 itself, and
+  # Plug.Cowboy reads again until Cowboy's idle timeout ends the connection.
   defp read_or_cached_body(conn, opts) do
     body_limit = Map.get(opts, :body_limit, 1_000_000)
 
