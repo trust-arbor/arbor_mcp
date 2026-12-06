@@ -1768,6 +1768,51 @@ setting does not change JSON responses or the original request deadline. On
 Bandit, a quiet disconnect on a JSON response is detected only when the server
 writes or the request deadline expires.
 
+### Request bodies
+
+`:body_limit` (default `1_000_000` bytes) bounds a request body; a larger one
+is answered `413`. `:body_read_timeout_ms` (default `15_000`, a positive
+integer or `:infinity`) bounds how long a read waits for more of the body. The
+wait also ends one second before the request deadline (a quarter of the time
+left, when under four seconds are left), so that the read can still be
+answered; `:infinity` leaves that as the only bound. Set either on an `Arbor.MCP.HttpPlug` mount or in an owned
+server's `http:` options.
+
+```elixir
+plug Arbor.MCP.HttpPlug,
+  runtime: MyApp.MCPRuntime,
+  body_limit: 256_000,
+  body_read_timeout_ms: 5_000
+```
+
+The wait is Bandit's to apply, and it is a wait for more of the body, not a
+limit on the whole transfer:
+
+- Over HTTP/1, Bandit waits that long for each 64 KiB of the body, so a body
+  that keeps arriving at 64 KiB per timeout or faster is read in full. In a
+  chunked body each chunk is a piece of its own, however small. Bandit does
+  not check the request deadline (`request_timeout_ms`) between pieces or
+  chunks, so a body that arrives slowly, most of all one in small chunks,
+  can hold the connection past it, until the body ends or passes
+  `:body_limit`, which is then answered `500` as an expired request, or
+  until a piece takes longer than the wait, which Bandit answers `408`.
+- Over HTTP/2, Bandit extends the wait as data arrives, as long as the data
+  averages 1 KiB a second.
+
+A body that stops arriving is then answered `408`: over HTTP/2 by the plug,
+over HTTP/1 by Bandit itself, which also closes the connection. One bound
+comes first when it is shorter: Bandit closes an HTTP/2 connection on which
+no frame arrives for the listener's own `read_timeout` (60 seconds by
+default, set with Bandit's `thousand_island_options: [read_timeout: ...]`),
+without an answer. And a request with only a few milliseconds left
+when the read starts can still expire first, and is then answered `500`.
+
+Under Plug.Cowboy this option has no effect. The adapter reads until the body is
+complete or over the limit, and Cowboy's `idle_timeout` (60 seconds by
+default) closes a connection on which nothing arrives, without an answer; set
+that option on the Cowboy listener to shorten it. Over HTTP/2 other streams on
+the connection count as arrivals.
+
 ## Legacy notifications (MCP 2024-11-05 through 2025-11-25)
 
 Legacy peers deliver `notifications/tools/list_changed`,
