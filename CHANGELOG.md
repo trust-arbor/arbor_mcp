@@ -53,6 +53,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A `:prefer_modern` Streamable HTTP client with `use_sse: true` (the
+  default) failed to connect to a server that accepts `server/discover` and never answers it (a
+  `202`, say): after 500 ms the probe ended as
+  `{:era_probe_failed, {:transport_error, :waiting_for_session}}`, which is
+  not evidence of a legacy server, where it should have ended as a probe
+  timeout at `:era_probe_timeout` (2 s by default) and fallen back to
+  `initialize`. It fell back only when `:era_probe_timeout` was under 500 ms.
+
+- A request an HTTP client's circuit breaker refused could, rarely, return
+  `not_sent` with the cause `:client_worker_unavailable` in place of
+  `:circuit_open`. The client took a POST task that had already ended for
+  one that was never started when the task's exit had not reached it yet,
+  and dropped the result the task had reported. Any POST task that reported
+  its result and ended before the client registered it could be answered
+  that way.
+
 - `Arbor.MCP.HttpPlug` answered a body larger than `:body_limit` with 413 on
   the conn from before it read the body and kept the connection open. Under
   Bandit the connection then waited up to 15 s for the rest of the body, and

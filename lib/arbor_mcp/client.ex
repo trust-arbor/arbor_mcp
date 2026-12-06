@@ -2475,14 +2475,14 @@ defmodule Arbor.MCP.Client do
 
   def handle_info({:async_post_task, ref, pid, request_id}, state)
       when is_reference(ref) and is_pid(pid) do
-    if Process.alive?(pid) or down_queued?(ref) do
+    if monitoring?(pid) or down_queued?(ref) do
       tasks = Map.put(state.async_post_tasks || %{}, ref, {pid, request_id})
       {:noreply, %{state | async_post_tasks: tasks}}
     else
       # A task starts its POST only after this registration was queued, so
-      # its result and :DOWN come later. One already gone, with no :DOWN
-      # left to come, was refused a worker before it could send anything;
-      # that :DOWN came first and found nothing registered.
+      # its result and :DOWN come later. One with no :DOWN left to come was
+      # refused a worker before it could send anything; that :DOWN came
+      # first and found nothing registered.
       error = RequestHandler.not_sent_error(:client_worker_unavailable, state)
       {:noreply, fail_unsent_post(state, request_id, error)}
     end
@@ -3201,6 +3201,15 @@ defmodule Arbor.MCP.Client do
   # A POST that failed at or after its caller's deadline is the caller's
   # timeout, answered as a synchronous send was, and is cancelled on the
   # server: the client's own timeout timer finds nothing left to cancel.
+  # Whether the :DOWN of a POST task is still to come. A task that has ended
+  # isn't proof that it came: a task that ends at once (one an open circuit
+  # refused, say) can be gone before its :DOWN is delivered, with its result
+  # already queued here. The monitor is there until the :DOWN is.
+  defp monitoring?(pid) do
+    {:monitors, monitors} = Process.info(self(), :monitors)
+    {:process, pid} in monitors
+  end
+
   defp down_queued?(ref) do
     {:messages, messages} = Process.info(self(), :messages)
     Enum.any?(messages, &match?({:DOWN, ^ref, :process, _pid, _reason}, &1))
