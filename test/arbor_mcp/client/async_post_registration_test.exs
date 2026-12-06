@@ -61,9 +61,9 @@ defmodule Arbor.MCP.Client.AsyncPostRegistrationTest do
   test "a task that has ended is registered while its :DOWN is still to come" do
     unregistered =
       Enum.count(1..20_000, fn _ ->
+        {state, reply} = state()
         {task, ref} = spawn_monitor(fn -> :ok end)
         until_dead(task)
-        {state, reply} = state()
 
         {:noreply, state} =
           Client.handle_info({:async_post_task, ref, task, @request_id}, state)

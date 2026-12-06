@@ -103,7 +103,10 @@ defmodule Arbor.MCP.Client.EstablishmentReceiveStateTest do
   defmodule WaitingTransport do
     @behaviour Arbor.MCP.Transport
     @impl true
-    def connect(opts), do: {:ok, %{owner: opts[:test_pid], answer: opts[:answer]}}
+    def connect(opts) do
+      {:ok, %{owner: opts[:test_pid], answer: opts[:answer], reports: :atomics.new(1, [])}}
+    end
+
     @impl true
     def send_message(_message, state), do: {:ok, state}
 
@@ -118,11 +121,11 @@ defmodule Arbor.MCP.Client.EstablishmentReceiveStateTest do
       end
     end
 
-    defp report(%{answer: answer, owner: owner} = state) when is_binary(answer) do
-      if :persistent_term.get({__MODULE__, owner}, false) do
+    defp report(%{answer: answer, owner: owner, reports: reports} = state)
+         when is_binary(answer) do
+      if :atomics.add_get(reports, 1, 1) > 1 do
         {:ok, answer, state}
       else
-        :persistent_term.put({__MODULE__, owner}, true)
         send(owner, :still_waiting)
         {:error, :waiting_for_session}
       end
@@ -160,7 +163,6 @@ defmodule Arbor.MCP.Client.EstablishmentReceiveStateTest do
       })
 
     {:ok, state} = WaitingTransport.connect(test_pid: self(), answer: answer)
-    on_exit(fn -> :persistent_term.erase({WaitingTransport, self()}) end)
 
     result = EraProbe.probe(WaitingTransport, state, era_probe_timeout: 10_000)
 
@@ -183,10 +185,11 @@ defmodule Arbor.MCP.Client.EstablishmentReceiveStateTest do
     test "#{mode} carries refreshed HTTP credentials into its fallback" do
       mode = unquote(mode)
       bypass = Bypass.open()
+      path = mcp_path()
       {:ok, requests} = Agent.start_link(fn -> [] end)
       first_method = unquote(first_method)
 
-      Bypass.stub(bypass, "POST", "/mcp", fn conn ->
+      Bypass.stub(bypass, "POST", path, fn conn ->
         {:ok, body, conn} = Plug.Conn.read_body(conn)
         request = Jason.decode!(body)
         token = Plug.Conn.get_req_header(conn, "authorization")
@@ -204,7 +207,7 @@ defmodule Arbor.MCP.Client.EstablishmentReceiveStateTest do
       assert {:ok, client} =
                Client.start_link(
                  transport: :http,
-                 url: "http://127.0.0.1:#{bypass.port}/mcp",
+                 url: "http://127.0.0.1:#{bypass.port}#{path}",
                  use_sse: true,
                  auth_provider: {Provider, []},
                  protocol_mode: mode,
@@ -237,8 +240,9 @@ defmodule Arbor.MCP.Client.EstablishmentReceiveStateTest do
   # the client initializes.
   test "prefer_modern initializes after a probe that is accepted and never answered" do
     bypass = Bypass.open()
+    path = mcp_path()
 
-    Bypass.stub(bypass, "POST", "/mcp", fn conn ->
+    Bypass.stub(bypass, "POST", path, fn conn ->
       {:ok, body, conn} = Plug.Conn.read_body(conn)
       respond(conn, Jason.decode!(body), :silent_probe)
     end)
@@ -246,11 +250,11 @@ defmodule Arbor.MCP.Client.EstablishmentReceiveStateTest do
     assert {:ok, client} =
              Client.start_link(
                transport: :http,
-               url: "http://127.0.0.1:#{bypass.port}/mcp",
+               url: "http://127.0.0.1:#{bypass.port}#{path}",
                use_sse: true,
                protocol_mode: :prefer_modern,
                # Past the transport's 500 ms report.
-               era_probe_timeout: 700,
+               era_probe_timeout: 1_500,
                reset_era_cache: true,
                reconnect: false,
                health_check_interval: nil
@@ -262,12 +266,12 @@ defmodule Arbor.MCP.Client.EstablishmentReceiveStateTest do
 
   # Without a stream nothing can answer later, so the probe ends at once.
   test "prefer_modern without a stream initializes after an accepted, unanswered probe" do
-    bypass = silent_probe_server()
+    {bypass, path} = silent_probe_server()
 
     assert {:ok, client} =
              Client.start_link(
                transport: :http,
-               url: "http://127.0.0.1:#{bypass.port}/mcp",
+               url: "http://127.0.0.1:#{bypass.port}#{path}",
                use_sse: false,
                protocol_mode: :prefer_modern,
                era_probe_timeout: 10_000,
@@ -282,16 +286,16 @@ defmodule Arbor.MCP.Client.EstablishmentReceiveStateTest do
 
   for use_sse <- [true, false] do
     test "modern_only never initializes after an unanswered probe (use_sse: #{use_sse})" do
-      bypass = silent_probe_server()
+      {bypass, path} = silent_probe_server()
       Process.flag(:trap_exit, true)
 
       assert {:error, reason} =
                Client.start_link(
                  transport: :http,
-                 url: "http://127.0.0.1:#{bypass.port}/mcp",
+                 url: "http://127.0.0.1:#{bypass.port}#{path}",
                  use_sse: unquote(use_sse),
                  protocol_mode: :modern_only,
-                 era_probe_timeout: 700,
+                 era_probe_timeout: 1_500,
                  reset_era_cache: true,
                  reconnect: false,
                  health_check_interval: nil
@@ -304,10 +308,11 @@ defmodule Arbor.MCP.Client.EstablishmentReceiveStateTest do
 
     test "a peer cached as modern is not downgraded by an unanswered probe (use_sse: #{use_sse})" do
       bypass = Bypass.open()
+      path = mcp_path()
       test = self()
-      {:ok, mode} = Agent.start_link(fn -> :prefer_legacy end)
+      mode = start_supervised!({Agent, fn -> :prefer_legacy end})
 
-      Bypass.stub(bypass, "POST", "/mcp", fn conn ->
+      Bypass.stub(bypass, "POST", path, fn conn ->
         {:ok, body, conn} = Plug.Conn.read_body(conn)
         request = Jason.decode!(body)
         send(test, {:method, request["method"]})
@@ -316,41 +321,54 @@ defmodule Arbor.MCP.Client.EstablishmentReceiveStateTest do
 
       opts = [
         transport: :http,
-        url: "http://127.0.0.1:#{bypass.port}/mcp",
+        url: "http://127.0.0.1:#{bypass.port}#{path}",
         use_sse: unquote(use_sse),
         protocol_mode: :prefer_modern,
-        era_probe_timeout: 700,
+        era_probe_timeout: 1_500,
         reconnect: false,
         health_check_interval: nil
       ]
 
       # The server answers the probe as a modern one, and is cached as such.
-      assert {:ok, client} = Client.start_link([reset_era_cache: true] ++ opts)
+      # A generous bound here: this probe is answered, and must not time out.
+      assert {:ok, client} =
+               Client.start_link(
+                 [reset_era_cache: true] ++ Keyword.put(opts, :era_probe_timeout, 10_000)
+               )
+
       assert {:ok, "2026-07-28"} = Client.negotiated_version(client)
       Client.stop(client)
 
       Agent.update(mode, fn _ -> :silent_probe end)
       Process.flag(:trap_exit, true)
 
-      assert {:error, reason} = Client.start_link(opts)
-      assert inspect(reason) =~ "pinned_modern_era_probe_failed"
+      assert {:error,
+              {:transport_connect_failed,
+               {:pinned_modern_era_probe_failed, %{probe: {:probe_timeout, _waiting}}}}} =
+               Client.start_link(opts)
+
       refute_received {:method, "initialize"}
     end
   end
 
   defp silent_probe_server do
     bypass = Bypass.open()
+    path = mcp_path()
     test = self()
 
-    Bypass.stub(bypass, "POST", "/mcp", fn conn ->
+    Bypass.stub(bypass, "POST", path, fn conn ->
       {:ok, body, conn} = Plug.Conn.read_body(conn)
       request = Jason.decode!(body)
       send(test, {:method, request["method"]})
       respond(conn, request, :silent_probe)
     end)
 
-    bypass
+    {bypass, path}
   end
+
+  # The era cache is keyed by URL and outlives a test, and Bypass ports are
+  # reused: each test's server has a path no other test will ask about.
+  defp mcp_path, do: "/mcp-#{System.unique_integer([:positive])}"
 
   defp respond(conn, %{"method" => "server/discover", "id" => id}, :prefer_modern),
     do: json(conn, %{"id" => id, "error" => %{"code" => -32601, "message" => "Method not found"}})
