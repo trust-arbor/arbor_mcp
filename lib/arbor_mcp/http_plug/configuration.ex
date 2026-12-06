@@ -46,7 +46,28 @@ defmodule Arbor.MCP.HttpPlug.Configuration do
               "MCP HTTP option #{inspect(key)} requires a valid authorizer or finite positive limit"
     end
 
+    case body_read_timeout(opts) do
+      :ok ->
+        :ok
+
+      {:error, {:invalid_http_option, key}} ->
+        raise ArgumentError,
+              "#{inspect(key)} must be a positive integer or :infinity, " <>
+                "got: #{inspect(Keyword.get(opts, key))}"
+    end
+
     :ok
+  end
+
+  # An unset option takes the mount's default. A set one, nil included, must
+  # be valid: the owned listener checks it before anything is started.
+  def body_read_timeout(opts) do
+    case Keyword.fetch(opts, :body_read_timeout_ms) do
+      :error -> :ok
+      {:ok, :infinity} -> :ok
+      {:ok, timeout} when is_integer(timeout) and timeout > 0 -> :ok
+      {:ok, _invalid} -> {:error, {:invalid_http_option, :body_read_timeout_ms}}
+    end
   end
 
   # The mount captured this opaque kind at initialization. Request-time resolution
