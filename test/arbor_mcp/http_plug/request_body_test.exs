@@ -242,6 +242,18 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
       assert read_opts[:read_timeout] in 300..900
     end
 
+    # Under a second left there was once no reserve at all, and so no 408.
+    test "keeps a quarter of less than a second left" do
+      runtime =
+        RuntimeHTTPFixture.start(RuntimeHTTPFixture.EmptyHandler, request_timeout_ms: 800)
+
+      opts = init(runtime, [])
+      with_log(fn -> call_with_read({:error, :timeout}, opts) end)
+
+      assert_received {:read_opts, read_opts}
+      assert read_opts[:read_timeout] in 200..600
+    end
+
     test ":infinity leaves the request's deadline, less that second, as the only bound" do
       runtime =
         RuntimeHTTPFixture.start(RuntimeHTTPFixture.EmptyHandler, request_timeout_ms: 20_000)
@@ -348,17 +360,20 @@ defmodule Arbor.MCP.HttpPlug.RequestBodyTest do
     # body: this one takes longer than the timeout and never pauses that long.
     test "over HTTP/1.1 a body that keeps arriving may take longer than the timeout",
          %{runtime: runtime} do
-      port = start_listener(runtime, body_read_timeout_ms: 1_500, body_limit: 250_000)
+      port = start_listener(runtime, body_read_timeout_ms: 1_500, body_limit: 300_000)
       {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false])
+      piece = :binary.copy("x", 65_536)
 
-      # 1_800 ms in all, and 600 ms at most between pieces.
-      :ok = :gen_tcp.send(socket, [post_head(210_000), :binary.copy("x", 70_000)])
+      # 1_800 ms in all. Each send is one 64 KiB piece, so whatever part of
+      # the first one Bandit read with the head, every read of a piece is
+      # completed by the next send, after one 600 ms pause at most.
+      :ok = :gen_tcp.send(socket, [post_head(4 * 65_536), piece])
       Process.sleep(600)
-      :ok = :gen_tcp.send(socket, :binary.copy("x", 70_000))
+      :ok = :gen_tcp.send(socket, piece)
       Process.sleep(600)
-      :ok = :gen_tcp.send(socket, :binary.copy("x", 60_000))
+      :ok = :gen_tcp.send(socket, piece)
       Process.sleep(600)
-      :ok = :gen_tcp.send(socket, :binary.copy("x", 10_000))
+      :ok = :gen_tcp.send(socket, piece)
 
       # The body is read: it is not JSON, so the answer is the parse error.
       assert read_response(socket) =~ ~r/\AHTTP\/1\.1 400 /

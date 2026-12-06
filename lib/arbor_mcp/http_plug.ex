@@ -139,11 +139,11 @@ defmodule Arbor.MCP.HttpPlug do
   larger one is answered `413`. While the body is being read, the plug waits
   up to `:body_read_timeout_ms` milliseconds (default: `15_000`) for more of
   it, and never to the request's own deadline: the wait ends a second before
-  it, or sooner for a request with under four seconds left. `:infinity`
-  leaves that as the only bound.
+  it, or a quarter of the time left before it when under four seconds are
+  left. `:infinity` leaves that as the only bound.
 
   The wait is Bandit's to apply. Over HTTP/1 it is the wait for each 64 KiB
-  of the body. Over HTTP/2 it grows with the data that arrives, as long as
+  of the body, and for each chunk of a chunked one. Over HTTP/2 it grows with the data that arrives, as long as
   that averages 1 KiB a second. A body that stops arriving is answered `408`,
   and an HTTP/1.x connection is then closed. Under Plug.Cowboy this option
   has no effect: it reads until the body is complete or over the limit, and

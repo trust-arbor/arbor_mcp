@@ -22,14 +22,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for each 64 KiB of the body, and for each chunk of a chunked one, so it is
   not a limit on the whole upload; over HTTP/2 the wait grows with the data
   that arrives, as long as it averages 1 KiB a second. The wait also ends a
-  second before the request's deadline, so that it can still be answered. A body that
-  stops arriving is answered 408, over HTTP/2 by the plug and over HTTP/1 by
-  Bandit itself.
+  second before the request's deadline (a quarter of the time left, when
+  under four seconds are left), so that it can still be answered. A body
+  that stops arriving is answered 408, over HTTP/2 by the plug and over
+  HTTP/1 by Bandit itself.
   Before, an HTTP/2 client got a 500 when the request timeout passed, or no
   answer when Bandit's own idle timeout closed a quiet connection first. A
   client that sends a body more slowly than that needs
-  `body_read_timeout_ms:` raised, or `:infinity`, which leaves the time to
-  the request's deadline as the wait.
+  `body_read_timeout_ms:` raised, or `:infinity`, which leaves only the
+  bound before the request's deadline. Over HTTP/2 a client that sends
+  nothing for 60 s also needs the Bandit listener's own `read_timeout`
+  raised.
   Plug.Cowboy ignores the option and behaves as before: Cowboy's idle
   timeout (60 s by default) closes a connection on which nothing arrives,
   without an answer.
