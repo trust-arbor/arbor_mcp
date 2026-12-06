@@ -103,18 +103,34 @@ defmodule Arbor.MCP.Client.EstablishmentReceiveStateTest do
   defmodule WaitingTransport do
     @behaviour Arbor.MCP.Transport
     @impl true
-    def connect(_opts), do: {:ok, %{}}
+    def connect(opts), do: {:ok, %{owner: opts[:test_pid], answer: opts[:answer]}}
     @impl true
     def send_message(_message, state), do: {:ok, state}
 
     # As Streamable HTTP does while it has no stream to read: it waits, then
-    # says it is still waiting.
+    # says it is still waiting. With :answer, the answer is there once the
+    # owner has seen one such report.
     @impl true
-    def receive_message(_state) do
+    def receive_message(state) do
       receive do
       after
-        20 -> {:error, :waiting_for_session}
+        20 -> report(state)
       end
+    end
+
+    defp report(%{answer: answer, owner: owner} = state) when is_binary(answer) do
+      if :persistent_term.get({__MODULE__, owner}, false) do
+        {:ok, answer, state}
+      else
+        :persistent_term.put({__MODULE__, owner}, true)
+        send(owner, :still_waiting)
+        {:error, :waiting_for_session}
+      end
+    end
+
+    defp report(state) do
+      send(state.owner, :still_waiting)
+      {:error, :waiting_for_session}
     end
 
     @impl true
@@ -124,11 +140,33 @@ defmodule Arbor.MCP.Client.EstablishmentReceiveStateTest do
   end
 
   test "a transport still waiting for its stream ends the probe as a timeout" do
-    {:ok, state} = WaitingTransport.connect([])
+    {:ok, state} = WaitingTransport.connect(test_pid: self())
 
-    # Not {:transport_error, :waiting_for_session} after the first 20 ms.
+    # Not {:transport_error, :waiting_for_session} after the first 20 ms:
+    # the probe reads again until its own bound.
     assert {:error, {:probe_timeout, _reason}, ^state} =
-             EraProbe.probe(WaitingTransport, state, era_probe_timeout: 100)
+             EraProbe.probe(WaitingTransport, state, era_probe_timeout: @wait)
+
+    assert_received :still_waiting
+    assert_received :still_waiting
+  end
+
+  test "an answer that comes after the transport was still waiting is the probe's answer" do
+    answer =
+      Jason.encode!(%{
+        "jsonrpc" => "2.0",
+        "id" => "ignored",
+        "error" => %{"code" => -32_601, "message" => "Method not found"}
+      })
+
+    {:ok, state} = WaitingTransport.connect(test_pid: self(), answer: answer)
+    on_exit(fn -> :persistent_term.erase({WaitingTransport, self()}) end)
+
+    result = EraProbe.probe(WaitingTransport, state, era_probe_timeout: 10_000)
+
+    assert_received :still_waiting
+    refute match?({:error, {:probe_timeout, _reason}, _state}, result)
+    refute match?({:error, {:transport_error, _reason}, _state}, result)
   end
 
   test "a transport timeout error retains the last received probe state" do
@@ -220,6 +258,98 @@ defmodule Arbor.MCP.Client.EstablishmentReceiveStateTest do
 
     assert {:ok, "2025-11-25"} = Client.negotiated_version(client)
     Client.stop(client)
+  end
+
+  # Without a stream nothing can answer later, so the probe ends at once.
+  test "prefer_modern without a stream initializes after an accepted, unanswered probe" do
+    bypass = silent_probe_server()
+
+    assert {:ok, client} =
+             Client.start_link(
+               transport: :http,
+               url: "http://127.0.0.1:#{bypass.port}/mcp",
+               use_sse: false,
+               protocol_mode: :prefer_modern,
+               era_probe_timeout: 10_000,
+               reset_era_cache: true,
+               reconnect: false,
+               health_check_interval: nil
+             )
+
+    assert {:ok, "2025-11-25"} = Client.negotiated_version(client)
+    Client.stop(client)
+  end
+
+  for use_sse <- [true, false] do
+    test "modern_only never initializes after an unanswered probe (use_sse: #{use_sse})" do
+      bypass = silent_probe_server()
+      Process.flag(:trap_exit, true)
+
+      assert {:error, reason} =
+               Client.start_link(
+                 transport: :http,
+                 url: "http://127.0.0.1:#{bypass.port}/mcp",
+                 use_sse: unquote(use_sse),
+                 protocol_mode: :modern_only,
+                 era_probe_timeout: 700,
+                 reset_era_cache: true,
+                 reconnect: false,
+                 health_check_interval: nil
+               )
+
+      assert inspect(reason) =~ "era_probe_failed"
+      assert inspect(reason) =~ "probe_timeout"
+      refute_received {:method, "initialize"}
+    end
+
+    test "a peer cached as modern is not downgraded by an unanswered probe (use_sse: #{use_sse})" do
+      bypass = Bypass.open()
+      test = self()
+      {:ok, mode} = Agent.start_link(fn -> :prefer_legacy end)
+
+      Bypass.stub(bypass, "POST", "/mcp", fn conn ->
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        request = Jason.decode!(body)
+        send(test, {:method, request["method"]})
+        respond(conn, request, Agent.get(mode, & &1))
+      end)
+
+      opts = [
+        transport: :http,
+        url: "http://127.0.0.1:#{bypass.port}/mcp",
+        use_sse: unquote(use_sse),
+        protocol_mode: :prefer_modern,
+        era_probe_timeout: 700,
+        reconnect: false,
+        health_check_interval: nil
+      ]
+
+      # The server answers the probe as a modern one, and is cached as such.
+      assert {:ok, client} = Client.start_link([reset_era_cache: true] ++ opts)
+      assert {:ok, "2026-07-28"} = Client.negotiated_version(client)
+      Client.stop(client)
+
+      Agent.update(mode, fn _ -> :silent_probe end)
+      Process.flag(:trap_exit, true)
+
+      assert {:error, reason} = Client.start_link(opts)
+      assert inspect(reason) =~ "pinned_modern_era_probe_failed"
+      refute_received {:method, "initialize"}
+    end
+  end
+
+  defp silent_probe_server do
+    bypass = Bypass.open()
+    test = self()
+
+    Bypass.stub(bypass, "POST", "/mcp", fn conn ->
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      request = Jason.decode!(body)
+      send(test, {:method, request["method"]})
+      respond(conn, request, :silent_probe)
+    end)
+
+    bypass
   end
 
   defp respond(conn, %{"method" => "server/discover", "id" => id}, :prefer_modern),

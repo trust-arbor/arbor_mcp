@@ -53,6 +53,37 @@ defmodule Arbor.MCP.Client.AsyncPostRegistrationTest do
     assert_received {:DOWN, ^ref, :process, ^task, :normal}
   end
 
+  # Between a task's end and the delivery of its :DOWN, the task is dead and
+  # no :DOWN is queued, but the monitor is still held. No step can hold a
+  # process there, so this races many tasks against their registration: with
+  # a check of Process.alive?/1 in place of the monitor, some twenty to forty
+  # of these were answered as never sent.
+  test "a task that has ended is registered while its :DOWN is still to come" do
+    unregistered =
+      Enum.count(1..20_000, fn _ ->
+        {task, ref} = spawn_monitor(fn -> :ok end)
+        until_dead(task)
+        {state, reply} = state()
+
+        {:noreply, state} =
+          Client.handle_info({:async_post_task, ref, task, @request_id}, state)
+
+        assert_receive {:DOWN, ^ref, :process, ^task, :normal}
+
+        receive do
+          {^reply, _answer} -> :ok
+        after
+          0 -> :ok
+        end
+
+        state.async_post_tasks != %{ref => {task, @request_id}}
+      end)
+
+    assert unregistered == 0
+  end
+
+  defp until_dead(pid), do: if(Process.alive?(pid), do: until_dead(pid), else: :ok)
+
   test "a running task is registered" do
     {task, ref} = spawn_monitor(fn -> Process.sleep(:infinity) end)
     {state, reply} = state()

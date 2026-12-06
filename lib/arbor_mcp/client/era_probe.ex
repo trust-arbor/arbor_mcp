@@ -297,6 +297,13 @@ defmodule Arbor.MCP.Client.EraProbe do
           do: {:error, {:probe_timeout, :waiting_for_session}, new_state},
           else: await_response(transport_mod, new_state, deadline)
 
+      # Without a stream (`use_sse: false`, or a server that refused one)
+      # nothing can deliver an answer the POST itself did not carry, so the
+      # accepted and unanswered probe has already ended as it would at the
+      # deadline.
+      {:error, :not_supported_in_sync_mode, new_state} ->
+        {:error, {:probe_timeout, :not_supported_in_sync_mode}, new_state}
+
       error ->
         error
     end

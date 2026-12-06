@@ -55,11 +55,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A `:prefer_modern` Streamable HTTP client with `use_sse: true` (the
   default) failed to connect to a server that accepts `server/discover` and
-  never answers it (a `202`, say): after 500 ms the probe ended as
-  `{:era_probe_failed, {:transport_error, :waiting_for_session}}`, which is
-  not evidence of a legacy server, where it should have ended as a probe
-  timeout at `:era_probe_timeout` (2 s by default) and fallen back to
-  `initialize`. It fell back only when `:era_probe_timeout` was under 500 ms.
+  never answers it (a `202`, say): after 500 ms the probe ended, and
+  `start_link/1` failed, with
+  `{:era_probe_failed, {:transport_error, :waiting_for_session}}` (inside
+  `:transport_connect_failed`), which is not evidence of a legacy server,
+  where it should have ended as a probe timeout at `:era_probe_timeout` (2 s
+  by default) and fallen back to `initialize`. It fell back only when
+  `:era_probe_timeout` was under 500 ms. With `use_sse: false` the same
+  server failed the client at once with `:not_supported_in_sync_mode`; that
+  too is now a probe timeout. `:modern_only` clients and peers cached as
+  modern still fail and never fall back.
 
 - A request an HTTP client's circuit breaker refused could, rarely, return
   `not_sent` with the cause `:client_worker_unavailable` in place of
