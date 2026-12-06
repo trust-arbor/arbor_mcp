@@ -402,7 +402,10 @@ on the GET stream.
 
 Open GET `/sse` with `Accept: text/event-stream` first. The first event is
 `endpoint`; JSON-RPC then goes to the advertised POST URI (default
-`/message?sessionId=...`). This is **not** Streamable HTTP.
+`/message?sessionId=...`). This is **not** Streamable HTTP. The client accepts
+an advertised URI only on the origin of `url:` (same scheme, host and port) and
+otherwise fails with `:endpoint_origin_mismatch`; with `post_path:` it POSTs to
+that path on the configured origin instead.
 
 Over HTTPS, the client takes the same TLS settings as `transport: :http`
 under `security: %{tls: ...}`, for example `security: %{tls: %{cacerts: certs}}`

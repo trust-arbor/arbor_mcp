@@ -7,7 +7,10 @@ defmodule ExMCP.Transport.HTTP.LegacySSE do
 
   1. GETs `{base}/sse` (or `:sse_path`) with `Accept: text/event-stream`
   2. Reads the first `endpoint` event (POST URI + `sessionId`)
-  3. POSTs JSON-RPC to that advertised URI
+  3. POSTs JSON-RPC to that advertised URI, which must be on the origin of
+     `:url` (same scheme, host and port). `connect/1` returns
+     `{:error, :endpoint_origin_mismatch}` for any other, because requests
+     and the configured headers would go to a host the caller did not name
   4. Receives responses and server requests on the GET SSE stream
 
   ## Options
@@ -15,7 +18,8 @@ defmodule ExMCP.Transport.HTTP.LegacySSE do
   - `:url` - server origin or mount prefix, e.g. `"http://localhost:4000"`
   - `:sse_path` - GET path (default `"/sse"`)
   - `:post_path` - optional override of the advertised POST path; `sessionId`
-    from the `endpoint` event is preserved
+    from the `endpoint` event is preserved. The POST then goes to this path
+    on the configured origin, whatever origin the server advertised
   - `:headers` - extra HTTP headers
   - `:timeout` / `:request_timeout` / `:stream_handshake_timeout`
   - `:security` - only `:tls` is used: TLS settings for HTTPS, built as for
@@ -132,9 +136,8 @@ defmodule ExMCP.Transport.HTTP.LegacySSE do
              ssl_opts
            ),
          {:ok, advertised_url, session_id} <-
-           await_endpoint(sse_pid, timeouts.stream_handshake, base_url) do
-      post_url = maybe_override_post_path(advertised_url, post_path, base_url)
-
+           await_endpoint(sse_pid, timeouts.stream_handshake, base_url),
+         {:ok, post_url} <- post_url(advertised_url, post_path, base_url, sse_pid) do
       Logger.debug("Legacy HTTP+SSE connected",
         endpoint_hash: LogSummary.fingerprint(sse_url),
         session_id_hash: LogSummary.fingerprint(session_id)
@@ -430,15 +433,42 @@ defmodule ExMCP.Transport.HTTP.LegacySSE do
 
   defp session_id_from_uri(_uri), do: {:error, :missing_session_id}
 
-  defp maybe_override_post_path(advertised_url, nil, _base_url), do: advertised_url
+  # The POST URL comes from the server, so it must stay on the origin the
+  # caller configured: every request, with the caller's headers, goes there.
+  # A server that names another origin is refused and its stream is closed.
+  # With :post_path the URL is rebuilt on the configured origin and only the
+  # advertised query is kept, so the advertised origin does not matter.
+  defp post_url(advertised_url, nil, base_url, sse_pid) do
+    if same_origin?(advertised_url, base_url) do
+      {:ok, advertised_url}
+    else
+      stop_sse(sse_pid)
+      {:error, :endpoint_origin_mismatch}
+    end
+  end
 
-  defp maybe_override_post_path(advertised_url, post_path, base_url) do
+  defp post_url(advertised_url, post_path, base_url, _sse_pid) do
     advertised = URI.parse(advertised_url)
     override = URI.parse(join_url(base_url, post_path))
 
-    override
-    |> Map.put(:query, advertised.query)
-    |> URI.to_string()
+    {:ok, override |> Map.put(:query, advertised.query) |> URI.to_string()}
+  end
+
+  @doc false
+  # Whether two HTTP(S) URLs have the same scheme, host and effective port.
+  @spec same_origin?(String.t(), String.t()) :: boolean()
+  def same_origin?(url, other) do
+    origin_key(url) == origin_key(other)
+  end
+
+  defp origin_key(url) do
+    case URI.parse(url) do
+      %URI{scheme: scheme, host: host, port: port} when is_binary(scheme) and is_binary(host) ->
+        {String.downcase(scheme), String.downcase(host), port}
+
+      _other ->
+        {:no_origin, url}
+    end
   end
 
   defp encode_body(message) when is_binary(message), do: message
