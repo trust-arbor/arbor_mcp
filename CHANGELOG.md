@@ -53,6 +53,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Security (GHSA-xp3r-fv9v-5jwc):** the deprecated HTTP+SSE client
+  (`transport: :sse`) POSTed to whatever absolute URL the server's `endpoint`
+  event named. A server could so direct the client's JSON-RPC requests,
+  `initialize` included, and its configured headers to another host, such as
+  a service on the client's loopback interface. The advertised URL must now
+  have the scheme, host and port of the configured `:url`; for any other,
+  connecting fails with `:endpoint_origin_mismatch`, the event stream is
+  closed and nothing is sent. Relative endpoints and Streamable HTTP
+  (`transport: :http`) were not affected.
+  **BREAKING:** a server that advertises its POST endpoint on another origin
+  on purpose (for example an internal host name behind a proxy) is no longer
+  reachable as it was. Set `post_path:`, which sends the POST to that path on
+  the configured origin and keeps the advertised `sessionId`.
+
 - `Arbor.MCP.HttpPlug` answered a body larger than `:body_limit` with 413 on
   the conn from before it read the body and kept the connection open. Under
   Bandit the connection then waited up to 15 s for the rest of the body, and
