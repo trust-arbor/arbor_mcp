@@ -11,19 +11,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `Arbor.MCP.HttpPlug` and an owned server's `http:` options take
   `:body_read_timeout_ms`, a positive integer or `:infinity`: how long a read
-  of the request body waits for more of it.
+  of the request body waits for more of it under Bandit.
 
 ### Changed
 
-- A read of a request body waits 15 s for more of it by default
-  (`:body_read_timeout_ms`), where it waited for the whole request timeout
-  (one hour by default). Under Bandit a body that stops arriving for that
-  long is answered 408, over HTTP/2 by the plug and over HTTP/1 by Bandit
-  itself; before, the connection was held until the request timeout and an
-  HTTP/2 client then got a 500. Under Plug.Cowboy nothing changes: Cowboy's
-  idle timeout (60 s by default) closes such a connection without an answer.
-  A client that pauses longer than 15 s inside a body needs
-  `body_read_timeout_ms:` raised, or `:infinity` for the old behaviour.
+- Under Bandit, a read of a request body waits 15 s for more of it by default
+  (`:body_read_timeout_ms`), where it could wait for the whole request
+  timeout (one hour by default). Over HTTP/1 that is the wait for each
+  64 KiB of the body; over HTTP/2 the wait grows with the data that arrives,
+  as long as it averages 1 KiB a second. A body that stops arriving is
+  answered 408, over HTTP/2 by the plug and over HTTP/1 by Bandit itself.
+  Before, an HTTP/2 client got a 500 when the request timeout passed, or no
+  answer when Bandit's own idle timeout closed a quiet connection first. A
+  client that sends a body more slowly than that needs
+  `body_read_timeout_ms:` raised, or `:infinity` for the old bound.
+  Plug.Cowboy does not take the option and behaves as before: Cowboy's idle
+  timeout (60 s by default) closes a connection on which nothing arrives,
+  without an answer.
 
 ### Fixed
 

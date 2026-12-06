@@ -139,11 +139,16 @@ defmodule Arbor.MCP.HttpPlug do
   larger one is answered `413`. While the body is being read, the plug waits
   up to `:body_read_timeout_ms` milliseconds (default: `15_000`) for more of
   it, and never past the request's own deadline. `:infinity` leaves that
-  deadline as the only bound. A body that stops arriving is answered `408`
-  under Bandit. Plug.Cowboy keeps reading until Cowboy's own `idle_timeout`
-  (60 seconds by default) closes the connection without an answer, whatever
-  this option says. When either answer leaves part of the body unread, an
-  HTTP/1.x connection is closed.
+  deadline as the only bound.
+
+  The wait is Bandit's to apply. Over HTTP/1 it is the wait for each 64 KiB
+  of the body. Over HTTP/2 it grows with the data that arrives, as long as
+  that averages 1 KiB a second. A body that stops arriving is answered `408`
+  when the wait ends before the request's deadline; an HTTP/1.x connection is
+  then closed. Plug.Cowboy does not take this option: it reads until the body
+  is complete or over the limit, and Cowboy's own `idle_timeout` (60 seconds
+  by default) closes a connection on which nothing arrives, without an
+  answer.
 
   ### Deprecated HTTP+SSE (`:legacy_http_sse`, `:sse_mode`)
 
@@ -254,6 +259,14 @@ defmodule Arbor.MCP.HttpPlug do
 
   @session_id_max_bytes 128
 
+  # One piece of a request body under Bandit's HTTP/1; the body read timeout
+  # is the wait for each.
+  @body_read_piece_bytes 65_536
+
+  # `cowboy_req:read_body/2` waits a second longer than the period it is
+  # given, and a receive takes at most 2^32 - 1 ms.
+  @cowboy_read_timeout_limit 0xFFFFFFFF - 1_000
+
   # RFC 9110 section 12.4.2: `weight = OWS ";" OWS "q=" qvalue`, with
   # `qvalue = ( "0" [ "." 0*3DIGIT ] ) / ( "1" [ "." 0*3("0") ] )`. ABNF
   # literals are case-insensitive, so `q` and `Q` name the weight.
@@ -307,7 +320,7 @@ defmodule Arbor.MCP.HttpPlug do
       allowed_hosts: Keyword.get(opts, :allowed_hosts, :any),
       validate_origin: Keyword.get(opts, :validate_origin, true),
       body_limit: Keyword.get(opts, :body_limit, 1_000_000),
-      body_read_timeout_ms: body_read_timeout!(Keyword.get(opts, :body_read_timeout_ms, 15_000)),
+      body_read_timeout_ms: Keyword.get(opts, :body_read_timeout_ms, 15_000),
       oauth_enabled: Keyword.get(opts, :oauth_enabled, false),
       auth_config: Keyword.get(opts, :auth_config, %{}),
       # Keep the default data-only so `plug Arbor.MCP.HttpPlug, ...` can safely
@@ -2212,8 +2225,8 @@ defmodule Arbor.MCP.HttpPlug do
   defp read_or_cached_body(conn, opts) do
     body_limit = Map.get(opts, :body_limit, 1_000_000)
 
-    with {:ok, read_opts} <- runtime_read_options(conn, body_limit + 1, opts) do
-      case read_body(conn, adapter_read_options(conn, read_opts, body_limit)) do
+    with {:ok, read_opts} <- runtime_read_options(conn, body_limit + 1) do
+      case read_body(conn, adapter_read_options(conn, read_opts, body_limit, opts)) do
         {:ok, "", conn} ->
           parsed_json_body(conn, body_limit)
 
@@ -2245,10 +2258,43 @@ defmodule Arbor.MCP.HttpPlug do
   # many had arrived, and a client that then waits for its 413 holds the
   # connection until Cowboy's idle timeout. So its `:length` is the limit
   # itself; `:read_length` still lets one read carry the byte past it.
-  defp adapter_read_options(%Plug.Conn{adapter: {Plug.Cowboy.Conn, _req}}, read_opts, limit),
-    do: Keyword.put(read_opts, :length, limit)
+  #
+  # It also reads again after every `:read_timeout`, so that option cannot
+  # end its read, and a shorter one only makes it ask Cowboy again (which
+  # repeats a `100 Continue`). Its read keeps the time left to the request's
+  # deadline, within what Cowboy's timer takes: Cowboy adds a second to it.
+  defp adapter_read_options(
+         %Plug.Conn{adapter: {Plug.Cowboy.Conn, _req}},
+         read_opts,
+         limit,
+         _opts
+       ) do
+    read_opts
+    |> Keyword.put(:length, limit)
+    |> Keyword.replace_lazy(:read_timeout, &min(&1, @cowboy_read_timeout_limit))
+  end
 
-  defp adapter_read_options(_conn, read_opts, _limit), do: read_opts
+  # Bandit's HTTP/1 asks the socket for `:read_length` bytes at a time and
+  # waits `:read_timeout` for each such piece. In one piece, the timeout
+  # would bound the whole body, however steadily it arrives.
+  defp adapter_read_options(%Plug.Conn{adapter: {Bandit.Adapter, _}}, read_opts, _limit, opts) do
+    read_opts
+    |> Keyword.update!(:read_length, &min(&1, @body_read_piece_bytes))
+    |> body_read_timeout(opts)
+  end
+
+  defp adapter_read_options(_conn, read_opts, _limit, opts),
+    do: body_read_timeout(read_opts, opts)
+
+  # A read waits `:body_read_timeout_ms` for more of the body, and never past
+  # the request's deadline: no answer is admitted after that. A read that
+  # gives up before the deadline can still be answered 408.
+  defp body_read_timeout(read_opts, opts) do
+    case Map.get(opts, :body_read_timeout_ms, 15_000) do
+      :infinity -> read_opts
+      timeout -> Keyword.update(read_opts, :read_timeout, timeout, &min(&1, timeout))
+    end
+  end
 
   # Answers a request whose body is too large, did not arrive in time or
   # cannot be read. The connection closes only when `rest` is
@@ -2286,32 +2332,20 @@ defmodule Arbor.MCP.HttpPlug do
     end
   end
 
-  # A read waits `:body_read_timeout_ms` for more of the body, and never past
-  # the request's deadline: no answer is admitted after that. A read that
-  # gives up before the deadline can still be answered 408.
   defp runtime_read_options(
          %Plug.Conn{private: %{arbor_mcp_http_binding: binding, arbor_mcp_runtime: runtime}},
-         limit,
-         opts
+         limit
        ) do
     with {:ok, proof} <- HTTPWriterBinding.validate(binding, runtime),
          remaining = proof.deadline - System.monotonic_time(:millisecond),
          true <- remaining > 0 do
-      {:ok, [length: limit, read_length: limit, read_timeout: body_read_timeout(opts, remaining)]}
+      {:ok, [length: limit, read_length: limit, read_timeout: remaining]}
     else
       _expired -> {:error, :http_invocation_closed}
     end
   end
 
-  defp runtime_read_options(_conn, limit, _opts),
-    do: {:ok, [length: limit, read_length: limit]}
-
-  defp body_read_timeout(opts, remaining) do
-    case Map.get(opts, :body_read_timeout_ms, 15_000) do
-      :infinity -> remaining
-      timeout -> min(timeout, remaining)
-    end
-  end
+  defp runtime_read_options(_conn, limit), do: {:ok, [length: limit, read_length: limit]}
 
   defp parsed_json_body(
          %Plug.Conn{
@@ -3736,15 +3770,6 @@ defmodule Arbor.MCP.HttpPlug do
     raise ArgumentError,
           ":subscription_keepalive_interval_ms must be a positive integer or :infinity, " <>
             "got: #{inspect(interval)}"
-  end
-
-  defp body_read_timeout!(:infinity), do: :infinity
-  defp body_read_timeout!(timeout) when is_integer(timeout) and timeout > 0, do: timeout
-
-  defp body_read_timeout!(timeout) do
-    raise ArgumentError,
-          ":body_read_timeout_ms must be a positive integer or :infinity, " <>
-            "got: #{inspect(timeout)}"
   end
 
   defp request_keepalive_interval!(:infinity), do: :infinity

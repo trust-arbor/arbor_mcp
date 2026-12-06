@@ -69,6 +69,7 @@ defmodule Arbor.MCP.Server.HTTP.Config do
     with {:ok, opts} <- options(opts),
          :ok <- validate_retired(opts),
          :ok <- Configuration.subscription_options(opts),
+         :ok <- Configuration.body_read_timeout(opts),
          {:ok, backend, adapter} <- adapter(opts),
          :ok <- available(adapter, backend),
          :ok <- owned_abi(backend, ownership),
