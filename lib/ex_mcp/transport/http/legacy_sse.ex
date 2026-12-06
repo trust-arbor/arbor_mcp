@@ -17,9 +17,10 @@ defmodule ExMCP.Transport.HTTP.LegacySSE do
 
   - `:url` - server origin or mount prefix, e.g. `"http://localhost:4000"`
   - `:sse_path` - GET path (default `"/sse"`)
-  - `:post_path` - optional override of the advertised POST path; `sessionId`
-    from the `endpoint` event is preserved. The POST then goes to this path
-    on the configured origin, whatever origin the server advertised
+  - `:post_path` - optional override of the advertised POST path; the query
+    of the `endpoint` event, `sessionId` included, is preserved. The POST then
+    goes to this path on the origin of `:url` (not under a path prefix of
+    `:url`), whatever origin the server advertised
   - `:headers` - extra HTTP headers
   - `:timeout` / `:request_timeout` / `:stream_handshake_timeout`
   - `:security` - only `:tls` is used: TLS settings for HTTPS, built as for
@@ -306,14 +307,14 @@ defmodule ExMCP.Transport.HTTP.LegacySSE do
       do_await_endpoint(sse_pid, deadline, base_url)
     catch
       :error, reason ->
-        stop_sse(sse_pid)
+        discard_sse(sse_pid)
         {:error, reason}
     else
       {:ok, _, _} = ok ->
         ok
 
       {:error, _reason} = error ->
-        stop_sse(sse_pid)
+        discard_sse(sse_pid)
         error
     end
   end
@@ -416,8 +417,10 @@ defmodule ExMCP.Transport.HTTP.LegacySSE do
       uri.scheme in ["http", "https"] and is_binary(uri.host) and uri.host != "" ->
         {:ok, uri}
 
+      # A path is appended to the origin as it is. Resolving it as a
+      # reference would let `/http://other/` or `//other/` name another host.
       String.starts_with?(data, "/") ->
-        {:ok, URI.merge(base_url <> "/", String.trim_leading(data, "/"))}
+        {:ok, URI.parse(base_url <> data)}
 
       true ->
         {:error, :invalid_endpoint_event}
@@ -438,16 +441,24 @@ defmodule ExMCP.Transport.HTTP.LegacySSE do
   # A server that names another origin is refused and its stream is closed.
   # With :post_path the URL is rebuilt on the configured origin and only the
   # advertised query is kept, so the advertised origin does not matter.
-  defp post_url(advertised_url, nil, base_url, sse_pid) do
-    if same_origin?(advertised_url, base_url) do
-      {:ok, advertised_url}
-    else
-      stop_sse(sse_pid)
-      {:error, :endpoint_origin_mismatch}
+  defp post_url(advertised_url, post_path, base_url, sse_pid) do
+    case checked_post_url(advertised_url, post_path, base_url) do
+      {:ok, _post_url} = ok ->
+        ok
+
+      {:error, _reason} = error ->
+        discard_sse(sse_pid)
+        error
     end
   end
 
-  defp post_url(advertised_url, post_path, base_url, _sse_pid) do
+  defp checked_post_url(advertised_url, nil, base_url) do
+    if same_origin?(advertised_url, base_url),
+      do: {:ok, advertised_url},
+      else: {:error, :endpoint_origin_mismatch}
+  end
+
+  defp checked_post_url(advertised_url, post_path, base_url) do
     advertised = URI.parse(advertised_url)
     override = URI.parse(join_url(base_url, post_path))
 
@@ -455,19 +466,38 @@ defmodule ExMCP.Transport.HTTP.LegacySSE do
   end
 
   @doc false
+  # The POST URL and session id for an `endpoint` event's data, as connect/1
+  # decides them for a client configured with `url` and `post_path`.
+  @spec endpoint_post_url(String.t(), String.t(), String.t() | nil) ::
+          {:ok, String.t(), String.t()} | {:error, term()}
+  def endpoint_post_url(data, url, post_path) do
+    base_url = origin(url)
+
+    with {:ok, advertised_url, session_id} <- parse_endpoint_event(data, base_url),
+         {:ok, post_url} <- checked_post_url(advertised_url, post_path, base_url) do
+      {:ok, post_url, session_id}
+    end
+  end
+
+  @doc false
   # Whether two HTTP(S) URLs have the same scheme, host and effective port.
+  # A string that names no origin is the same origin as nothing.
   @spec same_origin?(String.t(), String.t()) :: boolean()
   def same_origin?(url, other) do
-    origin_key(url) == origin_key(other)
+    case {origin_key(url), origin_key(other)} do
+      {{:ok, key}, {:ok, key}} -> true
+      _different -> false
+    end
   end
 
   defp origin_key(url) do
     case URI.parse(url) do
-      %URI{scheme: scheme, host: host, port: port} when is_binary(scheme) and is_binary(host) ->
-        {String.downcase(scheme), String.downcase(host), port}
+      %URI{scheme: scheme, host: host, port: port}
+      when is_binary(scheme) and is_binary(host) and host != "" and is_integer(port) ->
+        {:ok, {String.downcase(scheme, :ascii), String.downcase(host, :ascii), port}}
 
       _other ->
-        {:no_origin, url}
+        :error
     end
   end
 
@@ -486,8 +516,15 @@ defmodule ExMCP.Transport.HTTP.LegacySSE do
 
   defp origin(url) do
     uri = URI.parse(url)
-    "#{uri.scheme}://#{uri.host}#{port_suffix(uri)}"
+    "#{uri.scheme}://#{bracketed(uri.host)}#{port_suffix(uri)}"
   end
+
+  # URI.parse/1 takes the brackets off an IPv6 literal; a URL needs them.
+  defp bracketed(host) when is_binary(host) do
+    if String.contains?(host, ":"), do: "[#{host}]", else: host
+  end
+
+  defp bracketed(host), do: host
 
   defp port_suffix(%URI{scheme: "http", port: port}) when port in [80, nil], do: ""
   defp port_suffix(%URI{scheme: "https", port: port}) when port in [443, nil], do: ""
@@ -520,6 +557,46 @@ defmodule ExMCP.Transport.HTTP.LegacySSE do
   end
 
   defp stop_sse(_pid), do: :ok
+
+  # Ends a stream whose handshake failed. It is unlinked first: one that is
+  # waiting for an event to be acknowledged cannot be stopped in time and is
+  # killed, and that must not reach the caller. What it had already sent
+  # here is dropped with it.
+  defp discard_sse(pid) do
+    Process.unlink(pid)
+    monitor = Process.monitor(pid)
+    stop_sse(pid)
+
+    receive do
+      {:DOWN, ^monitor, :process, ^pid, _reason} -> :ok
+    after
+      0 ->
+        Process.exit(pid, :kill)
+
+        receive do
+          {:DOWN, ^monitor, :process, ^pid, _reason} -> :ok
+        after
+          1_000 -> Process.demonitor(monitor, [:flush])
+        end
+    end
+
+    drop_stream_messages(pid)
+  end
+
+  defp drop_stream_messages(pid) do
+    receive do
+      {:EXIT, ^pid, _reason} ->
+        drop_stream_messages(pid)
+
+      {tag, ^pid} when tag in [:sse_connected, :sse_closed, :sse_not_supported] ->
+        drop_stream_messages(pid)
+
+      {tag, ^pid, _payload} when tag in [:sse_event, :sse_error] ->
+        drop_stream_messages(pid)
+    after
+      0 -> :ok
+    end
+  end
 end
 
 defimpl Inspect, for: ExMCP.Transport.HTTP.LegacySSE do

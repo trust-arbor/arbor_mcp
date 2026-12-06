@@ -391,12 +391,14 @@ on the GET stream.
 
 # If the plug is forwarded under a prefix, include that prefix in url.
 # Custom GET/POST paths match :legacy_http_sse_path / :legacy_http_sse_post_path.
+# sse_path is joined to url, prefix included; post_path is a path on the
+# origin of url, so it names the prefix itself.
 {:ok, client} =
   ExMCP.Client.start_link(
     transport: :sse,
     url: "http://localhost:4000/mcp",
     sse_path: "/events",
-    post_path: "/inbox"
+    post_path: "/mcp/inbox"
   )
 ```
 
@@ -405,7 +407,7 @@ Open GET `/sse` with `Accept: text/event-stream` first. The first event is
 `/message?sessionId=...`). This is **not** Streamable HTTP. The client accepts
 an advertised URI only on the origin of `url:` (same scheme, host and port) and
 otherwise fails with `:endpoint_origin_mismatch`; with `post_path:` it POSTs to
-that path on the configured origin instead.
+that path on the origin of `url:` instead, keeping the advertised query.
 
 Over HTTPS, the client takes the same TLS settings as `transport: :http`
 under `security: %{tls: ...}`, for example `security: %{tls: %{cacerts: certs}}`

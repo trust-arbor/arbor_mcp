@@ -16,12 +16,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a service on the client's loopback interface. The advertised URL must now
   have the scheme, host and port of the configured `:url`; for any other,
   connecting fails with `:endpoint_origin_mismatch`, the event stream is
-  closed and nothing is sent. Relative endpoints and Streamable HTTP
-  (`transport: :http`) were not affected.
-  A server that advertises its POST endpoint on another origin on purpose
-  (for example an internal host name behind a proxy) is no longer reachable
-  as it was. Set `post_path:`, which sends the POST to that path on the
-  configured origin and keeps the advertised `sessionId`.
+  closed and nothing is sent. An endpoint given as a path is now appended to
+  the configured origin as it is; before, a path such as `/http://other/`
+  was resolved to the other host. Streamable HTTP (`transport: :http`) was
+  not affected. A `:url` with an IPv6 literal (`http://[::1]:4000`) now works
+  with this transport; its endpoint could not be resolved before.
+  **BREAKING:** a server that advertises its POST endpoint on another origin
+  on purpose (for example an internal host name behind a proxy) is no longer
+  reachable as it was. Set `post_path:`, which sends the POST to that path on
+  the origin of `:url` (not under a path prefix of `:url`) and keeps the
+  advertised query, `sessionId` included.
 
 ## [1.8.1] - 2026-10-31
 

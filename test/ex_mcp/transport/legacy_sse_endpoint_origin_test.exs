@@ -82,7 +82,6 @@ defmodule ExMCP.Transport.LegacySSEEndpointOriginTest do
       server = sse_server(fn _port -> "http://127.0.0.1:#{other.port}/messages?sessionId=s1" end)
 
       assert {:error, :endpoint_origin_mismatch} = connect(server)
-      refute_received {:posted_to_other_origin, _path}
       release()
     end
 
@@ -107,7 +106,6 @@ defmodule ExMCP.Transport.LegacySSEEndpointOriginTest do
         sse_server(&"http://127.0.0.1:#{&1}@127.0.0.1:#{other.port}/messages?sessionId=s1")
 
       assert {:error, :endpoint_origin_mismatch} = connect(server)
-      refute_received {:posted_to_other_origin, _path}
       release()
     end
 
@@ -143,20 +141,39 @@ defmodule ExMCP.Transport.LegacySSEEndpointOriginTest do
     release()
   end
 
-  test "a network-path reference stays on the configured origin" do
-    other = untouched_server()
-    server = sse_server(fn _port -> "//127.0.0.1:#{other.port}/messages?sessionId=s1" end)
+  # A stream that has sent a further event is waiting for it to be
+  # acknowledged and cannot be stopped in time; it is killed. The caller,
+  # which does not trap exits here, must get the error and nothing else.
+  test "an endpoint on another origin followed at once by an event fails the same way" do
+    bypass = Bypass.open()
 
-    case connect(server) do
-      {:ok, %LegacySSE{} = state} ->
-        assert URI.parse(state.post_url).port == server.port
-        :ok = LegacySSE.close(state)
+    Bypass.stub(bypass, "GET", "/sse", fn conn ->
+      conn =
+        conn
+        |> Plug.Conn.put_resp_content_type("text/event-stream")
+        |> Plug.Conn.send_chunked(200)
 
-      {:error, _reason} ->
-        :ok
-    end
+      {:ok, conn} =
+        Plug.Conn.chunk(
+          conn,
+          "event: endpoint\ndata: http://127.0.0.1:1/messages?sessionId=s1\n\n" <>
+            "event: message\ndata: {}\n\n"
+        )
 
-    release()
+      receive do
+      after
+        3_000 -> conn
+      end
+    end)
+
+    on_exit(fn -> Bypass.pass(bypass) end)
+
+    assert {:error, reason} = connect(bypass)
+
+    assert reason == :endpoint_origin_mismatch or
+             match?({:cleanup_failed, :endpoint_origin_mismatch, _cleanup}, reason)
+
+    assert {:messages, []} = Process.info(self(), :messages)
   end
 
   test "a client is not started against an endpoint on another origin" do
@@ -179,6 +196,107 @@ defmodule ExMCP.Transport.LegacySSEEndpointOriginTest do
     release()
   end
 
+  describe "endpoint_post_url/3" do
+    @url "http://127.0.0.1:4000"
+
+    test "keeps every path on the configured origin" do
+      for {data, path} <- [
+            {"/messages?sessionId=s1", "/messages"},
+            {"/v1:mcp/messages?sessionId=s1", "/v1:mcp/messages"},
+            {"//other.test/messages?sessionId=s1", "//other.test/messages"},
+            {"//other.test:9/messages?sessionId=s1", "//other.test:9/messages"},
+            {"/http://other.test/messages?sessionId=s1", "/http://other.test/messages"},
+            {"//http://other.test/messages?sessionId=s1", "//http://other.test/messages"},
+            {"/\\other.test/messages?sessionId=s1", "/\\other.test/messages"}
+          ] do
+        assert {:ok, post_url, "s1"} = LegacySSE.endpoint_post_url(data, @url, nil)
+        uri = URI.parse(post_url)
+        assert {uri.scheme, uri.host, uri.port, uri.path} == {"http", "127.0.0.1", 4000, path}
+      end
+    end
+
+    test "refuses an absolute URL on any other origin" do
+      for data <- [
+            "http://other.test/messages?sessionId=s1",
+            "http://127.0.0.1:4001/messages?sessionId=s1",
+            "https://127.0.0.1:4000/messages?sessionId=s1",
+            "http://localhost:4000/messages?sessionId=s1",
+            "http://127.0.0.1:4000@other.test/messages?sessionId=s1",
+            "http://127.0.0.1:4000\\@other.test/messages?sessionId=s1",
+            "http://127.0.0.1.other.test:4000/messages?sessionId=s1",
+            "http://127.0.0.1%2eother.test/messages?sessionId=s1",
+            "http://127.0.0.1./messages?sessionId=s1",
+            "http://[::1]:4000/messages?sessionId=s1"
+          ] do
+        assert {:error, :endpoint_origin_mismatch} = LegacySSE.endpoint_post_url(data, @url, nil),
+               data
+      end
+    end
+
+    test "never names another origin, whatever else it makes of the data" do
+      for data <- [
+            "HTTP://OTHER.test/messages?sessionId=s1",
+            "http:///messages?sessionId=s1",
+            "http://other.test@/messages?sessionId=s1",
+            "messages?sessionId=s1",
+            "http://127.0.0.1:4000/messages?sessionId=s1\nhttp://other.test/",
+            " http://other.test/messages?sessionId=s1 ",
+            "http://127.0.0.1:4000/messages?sessionId=s1#@other.test"
+          ] do
+        case LegacySSE.endpoint_post_url(data, @url, nil) do
+          {:ok, post_url, _session_id} ->
+            assert LegacySSE.same_origin?(post_url, @url), data
+
+          {:error, reason} ->
+            assert reason in [:endpoint_origin_mismatch, :invalid_endpoint_event], data
+        end
+      end
+    end
+
+    test "accepts the configured origin however it is written" do
+      for {url, data} <- [
+            {"http://example.com", "http://example.com:80/m?sessionId=s1"},
+            {"http://example.com:80", "http://example.com/m?sessionId=s1"},
+            {"https://example.com", "https://example.com:443/m?sessionId=s1"},
+            {"http://Example.COM/mcp", "http://example.com/m?sessionId=s1"},
+            {"http://example.com/mcp", "http://EXAMPLE.com/m?sessionId=s1"},
+            {"http://[::1]:4000", "http://[::1]:4000/m?sessionId=s1"},
+            {"http://[::1]", "http://[::1]:80/m?sessionId=s1"}
+          ] do
+        assert {:ok, _post_url, "s1"} = LegacySSE.endpoint_post_url(data, url, nil), data
+      end
+    end
+
+    test "resolves a path and :post_path against an IPv6 origin" do
+      assert {:ok, "http://[::1]:4000/m?sessionId=s1", "s1"} =
+               LegacySSE.endpoint_post_url("/m?sessionId=s1", "http://[::1]:4000", nil)
+
+      assert {:ok, "http://[::1]:4000/inbox?sessionId=s1", "s1"} =
+               LegacySSE.endpoint_post_url(
+                 "http://other.test/m?sessionId=s1",
+                 "http://[::1]:4000",
+                 "/inbox"
+               )
+    end
+
+    test "with :post_path keeps the configured origin and the advertised query" do
+      for data <- [
+            "http://other.test/m?sessionId=s1&x=//evil.test",
+            "/m?sessionId=s1&x=//evil.test"
+          ] do
+        assert {:ok, post_url, "s1"} = LegacySSE.endpoint_post_url(data, @url, "/inbox")
+        assert post_url == "http://127.0.0.1:4000/inbox?sessionId=s1&x=//evil.test"
+      end
+
+      for post_path <- ["//other.test/inbox", "/http://other.test/inbox", "/\\other.test"] do
+        assert {:ok, post_url, "s1"} =
+                 LegacySSE.endpoint_post_url("/m?sessionId=s1", @url, post_path)
+
+        assert LegacySSE.same_origin?(post_url, @url), post_path
+      end
+    end
+  end
+
   describe "same_origin?/2" do
     test "compares scheme, host and effective port" do
       assert LegacySSE.same_origin?("http://example.com/a?b", "http://example.com")
@@ -193,6 +311,14 @@ defmodule ExMCP.Transport.LegacySSEEndpointOriginTest do
       refute LegacySSE.same_origin?("http://example.com@evil.test/a", "http://example.com")
       refute LegacySSE.same_origin?("http://example.com./a", "http://example.com")
       refute LegacySSE.same_origin?("http://127.0.0.1/a", "http://localhost")
+    end
+
+    test "is false when either names no origin" do
+      refute LegacySSE.same_origin?("not-a-url", "not-a-url")
+      refute LegacySSE.same_origin?("http:///a", "http:///b")
+      refute LegacySSE.same_origin?("/a", "/a")
+      # The Kelvin sign is not the letter K.
+      refute LegacySSE.same_origin?("http://\u212A.example.com/a", "http://k.example.com")
     end
   end
 end
