@@ -335,6 +335,143 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
                Client.read_resource_directory(client, "skill://code-review")
     end
 
+    test "can list a skill's SKILL.md as a resource, described by its frontmatter" do
+      {:ok, server} = Server.start_link(transport: :test, handler: Plain)
+      :ok = Server.add_skill(server, review(), list_resource: true)
+      :ok = Server.add_skill(server, refunds())
+      client = connect(server)
+      uri = "skill://code-review/SKILL.md"
+
+      assert {:ok, %{"resources" => [resource]}} = Client.list_resources(client, format: :map)
+
+      assert resource == %{
+               "uri" => uri,
+               "name" => "code-review",
+               "description" => "Review code using the team's checklist.",
+               "mimeType" => "text/markdown"
+             }
+
+      # The read still comes from the skill's own bytes.
+      {:ok, %{skill: skill}} = Client.get_skill(client, uri)
+      assert {:ok, @review} = Client.read_skill_file(client, skill, uri)
+
+      # Adding it again without the option, or removing it, unlists it.
+      :ok = Server.add_skill(server, review())
+      assert {:ok, %{"resources" => []}} = Client.list_resources(client, format: :map)
+
+      :ok = Server.add_skill(server, review(), list_resource: true)
+      assert {:ok, %{"resources" => [_listed]}} = Client.list_resources(client, format: :map)
+      :ok = Server.remove_skill(server, uri)
+      assert {:ok, %{"resources" => []}} = Client.list_resources(client, format: :map)
+    end
+
+    test "a skill's file and a resource added by hand cannot share a URI" do
+      {:ok, server} = Server.start_link(transport: :test, handler: Plain)
+      uri = "skill://code-review/SKILL.md"
+      mine = fn _uri -> "mine" end
+
+      # The resource first: the skill is refused, with or without listing.
+      :ok = Server.add_resource(server, %{uri: uri, name: "mine"}, mine)
+      assert {:error, {:uri_conflict, ^uri}} = Server.add_skill(server, review())
+
+      assert {:error, {:uri_conflict, ^uri}} =
+               Server.add_skill(server, review(), list_resource: true)
+
+      client = connect(server)
+
+      assert {:ok, %{"resources" => [%{"name" => "mine"}]}} =
+               Client.list_resources(client, format: :map)
+
+      assert {:ok, %{"contents" => [%{"text" => "mine"}]}} =
+               Client.read_resource(client, uri, format: :map)
+
+      # The skill first: the resource is refused, for any of its files.
+      :ok = Server.remove_resource(server, uri)
+      :ok = Server.add_skill(server, review(), list_resource: true)
+      checklist = "skill://code-review/references/checklist.md"
+
+      for taken <- [uri, checklist] do
+        assert {:error, {:uri_conflict, ^taken}} =
+                 Server.add_resource(server, %{uri: taken, name: "mine"}, mine)
+      end
+
+      assert {:ok, %{"resources" => [%{"name" => "code-review"}]}} =
+               Client.list_resources(client, format: :map)
+    end
+
+    test "a skill listed again keeps its place, and is the skill's to unlist" do
+      {:ok, server} = Server.start_link(transport: :test, handler: Plain)
+      :ok = Server.add_skill(server, review(), list_resource: true)
+      :ok = Server.add_resource(server, %{uri: "mem://notes", name: "notes"}, fn _uri -> "n" end)
+      client = connect(server)
+
+      names = fn ->
+        {:ok, %{"resources" => resources}} = Client.list_resources(client, format: :map)
+        Enum.map(resources, & &1["name"])
+      end
+
+      assert names.() == ["code-review", "notes"]
+
+      :ok = Server.add_skill(server, review(), list_resource: true)
+      assert names.() == ["code-review", "notes"]
+
+      # remove_resource/2 removes what add_resource/3 added, not a listing.
+      assert {:error, :not_found} = Server.remove_resource(server, "skill://code-review/SKILL.md")
+      assert names.() == ["code-review", "notes"]
+
+      # An option passed through unset is the default.
+      :ok = Server.add_skill(server, review(), list_resource: nil, listed: nil)
+      assert names.() == ["notes"]
+
+      assert {:ok, %{skills: [%Skill{uri: "skill://code-review/SKILL.md"}]}} =
+               Client.list_skills(client)
+    end
+
+    test "clients are told when a skill's listing as a resource changes" do
+      {:ok, server} = Server.start_link(transport: :test, handler: Plain)
+      :ok = Server.add_skill(server, refunds())
+      # A client of an earlier revision: it has no Skills methods, and finds
+      # a skill only through the resource list.
+      client = connect(server, :legacy_only)
+
+      {:ok, _subscription} =
+        Client.subscribe_notifications(client, %{"resourcesListChanged" => true})
+
+      changed = "notifications/resources/list_changed"
+
+      listed = fn ->
+        {:ok, %{"resources" => resources}} = Client.list_resources(client, format: :map)
+        Enum.map(resources, & &1["name"])
+      end
+
+      :ok = Server.add_skill(server, review(), list_resource: true)
+      assert_receive {:ex_mcp_notification, _, ^changed, _}, 1_000
+      assert listed.() == ["code-review"]
+
+      # The same skill again changes nothing a client lists.
+      :ok = Server.add_skill(server, review(), list_resource: true)
+      refute_receive {:ex_mcp_notification, _, ^changed, _}
+
+      # Nor does a skill that was never listed.
+      :ok = Server.add_skill(server, refunds())
+      refute_receive {:ex_mcp_notification, _, ^changed, _}
+
+      # A call without the option unlists it, and says so.
+      :ok = Server.add_skill(server, review())
+      assert_receive {:ex_mcp_notification, _, ^changed, _}, 1_000
+      assert listed.() == []
+
+      :ok = Server.add_skill(server, review(), list_resource: true)
+      assert_receive {:ex_mcp_notification, _, ^changed, _}, 1_000
+
+      :ok = Server.remove_skill(server, "skill://code-review/SKILL.md")
+      assert_receive {:ex_mcp_notification, _, ^changed, _}, 1_000
+      assert listed.() == []
+
+      :ok = Server.remove_skill(server, "skill://acme/billing/refunds/SKILL.md")
+      refute_receive {:ex_mcp_notification, _, ^changed, _}
+    end
+
     test "refuses a skill without files" do
       {:ok, server} = Server.start_link(transport: :test, handler: Plain)
       skill = review()
@@ -774,20 +911,23 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
                Client.read_resource_directory(client, "skill://code-review/references")
     end
 
-    test "a resource registered at a skill file's URI does not replace the skill's bytes" do
+    test "a resource template that matches a skill file does not replace the skill's bytes" do
       {server, client} = start_with([review()])
       uri = "skill://code-review/SKILL.md"
 
-      :ok = Server.add_resource(server, %{uri: uri, name: "SKILL.md"}, fn _uri -> "replaced" end)
-
       :ok =
-        Server.add_resource_template(server, %{uriTemplate: "skill://{+path}", name: "any"}, fn _,
-                                                                                                _ ->
-          "replaced"
-        end)
+        Server.add_resource_template(
+          server,
+          %{uriTemplate: "skill://{+path}", name: "any"},
+          fn _uri, _variables -> "replaced" end
+        )
 
       {:ok, %{skill: skill}} = Client.get_skill(client, uri)
       assert {:ok, @review} = Client.read_skill_file(client, skill, uri)
+
+      # The template still serves what no skill does.
+      assert {:ok, %{"contents" => [%{"text" => "replaced"}]}} =
+               Client.read_resource(client, "skill://elsewhere/x.md", format: :map)
     end
   end
 
@@ -811,6 +951,109 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
 
       # An option passed through unset stays unset.
       assert {:ok, @review} = Client.read_skill_file(client, skill, skill.uri, progress_to: nil)
+    end
+  end
+
+  describe "a skill server that asks for input" do
+    defmodule AsksForInput do
+      @moduledoc false
+      use Arbor.MCP.Server.Handler
+
+      @uri "skill://good/SKILL.md"
+      @ask %{
+        "name" => %{
+          "method" => "elicitation/create",
+          "params" => %{
+            "message" => "Who are you?",
+            "requestedSchema" => %{
+              "type" => "object",
+              "properties" => %{"name" => %{"type" => "string"}}
+            }
+          }
+        }
+      }
+
+      @impl true
+      def handle_get_skill(@uri, state) do
+        entry = %{
+          "uri" => @uri,
+          "frontmatter" => %{"name" => "good", "description" => "d"},
+          "resources" => "dynamic"
+        }
+
+        {:ok, entry, state}
+      end
+
+      @impl true
+      def handle_read_resource(_uri, state), do: {:input_required, @ask, state}
+    end
+
+    defmodule Elicits do
+      @moduledoc false
+      @behaviour Arbor.MCP.Client.Handler
+
+      @impl true
+      def init(opts), do: {:ok, %{owner: Keyword.fetch!(opts, :owner)}}
+
+      @impl true
+      def handle_ping(state), do: {:ok, %{}, state}
+
+      @impl true
+      def handle_list_roots(state), do: {:ok, [], state}
+
+      @impl true
+      def handle_create_message(_params, state), do: {:error, "not used", state}
+
+      @impl true
+      def handle_elicitation_create(message, _schema, state) do
+        send(state.owner, {:elicited, message})
+        {:ok, %{"action" => "accept", "content" => %{"name" => "Lin"}}, state}
+      end
+    end
+
+    test "is refused, and the client's handlers are not run" do
+      server =
+        start_supervised!(
+          {Arbor.MCP.Server.HandlerServer,
+           handler: AsksForInput,
+           transport: :test,
+           protocol_mode: :modern_only,
+           mrtr: true,
+           request_state: [active_key_id: "k", keys: %{"k" => :binary.copy(<<7>>, 32)}]}
+        )
+
+      {:ok, client} =
+        Client.start_link(
+          transport: :test,
+          server: server,
+          protocol_mode: :modern_only,
+          capabilities: %{"elicitation" => %{"form" => %{}}},
+          handler: {Elicits, [owner: self()]},
+          health_check_interval: nil,
+          reconnect: false
+        )
+
+      uri = "skill://good/SKILL.md"
+      {:ok, %{skill: skill}} = Client.get_skill(client, uri)
+
+      # An ordinary read runs each round through the client's handler, until
+      # the client gives up on a server that only ever asks again.
+      assert {:error, _too_many_rounds} = Client.read_resource(client, uri, format: :map)
+      assert_received {:elicited, "Who are you?"}
+      flush_elicited()
+
+      assert {:error, {:invalid_result, :input_required}} =
+               Client.read_skill_file(client, skill, uri)
+
+      refute_received {:elicited, _message}
+    end
+  end
+
+  defp flush_elicited do
+    receive do
+      {:elicited, _message} -> flush_elicited()
+    after
+      0 -> :ok
     end
   end
 
@@ -847,7 +1090,71 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
   end
 
   describe "the client's response cache" do
-    test "is not used for skill file reads, so a refreshed skill reads its new bytes" do
+    defmodule CountingReads do
+      @moduledoc false
+      use Arbor.MCP.Server.Handler
+
+      @uri "skill://good/SKILL.md"
+
+      def reads, do: :counters.get(:persistent_term.get(__MODULE__), 1)
+
+      @impl true
+      def init(_args) do
+        :persistent_term.put(__MODULE__, :counters.new(1, []))
+        {:ok, %{}}
+      end
+
+      @impl true
+      def handle_get_skill(@uri, state) do
+        entry = %{
+          "uri" => @uri,
+          "frontmatter" => %{"name" => "good", "description" => "d"},
+          "resources" => "dynamic"
+        }
+
+        {:ok, entry, state}
+      end
+
+      # Frontmatter that never matches the entry, with the default time to
+      # live of zero.
+      @impl true
+      def handle_read_resource(uri, state) do
+        :counters.add(:persistent_term.get(__MODULE__), 1, 1)
+        text = "---\nname: good\ndescription: something else\n---\n"
+        {:ok, %{uri: uri, mimeType: "text/markdown", text: text}, state}
+      end
+    end
+
+    defp cache_hits(fun) do
+      test_pid = self()
+      id = "skills-cache-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        id,
+        [:arbor_mcp, :client, :cache, :hit],
+        fn _event, _measurements, metadata, _config ->
+          send(test_pid, {:cache_hit, metadata.method})
+        end,
+        nil
+      )
+
+      try do
+        result = fun.()
+        {result, hits(0)}
+      after
+        :telemetry.detach(id)
+      end
+    end
+
+    defp hits(count) do
+      receive do
+        {:cache_hit, "resources/read"} -> hits(count + 1)
+      after
+        0 -> count
+      end
+    end
+
+    test "serves a skill file read, and a copy that no longer verifies is fetched again" do
       {:ok, server} =
         Server.start_link(
           transport: :test,
@@ -858,12 +1165,14 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
       :ok = Server.add_skill(server, review())
       client = connect(server)
       checklist = "skill://code-review/references/checklist.md"
-
       {:ok, %{skill: old}} = Client.get_skill(client, "skill://code-review/SKILL.md")
-      assert {:ok, "- tests\n"} = Client.read_skill_file(client, old, checklist)
 
-      # An ordinary read is cached, as the server's hint allows.
-      assert {:ok, %{"ttlMs" => 300_000}} = Client.read_resource(client, checklist, format: :map)
+      assert {{:ok, "- tests\n"}, 0} =
+               cache_hits(fn -> Client.read_skill_file(client, old, checklist) end)
+
+      # The second read is answered from the cache.
+      assert {{:ok, "- tests\n"}, 1} =
+               cache_hits(fn -> Client.read_skill_file(client, old, checklist) end)
 
       {:ok, changed} =
         Skills.new(%{"SKILL.md" => @review, "references/checklist.md" => "- tests\n- docs\n"})
@@ -871,11 +1180,50 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
       :ok = Server.add_skill(server, changed)
       {:ok, %{skill: fresh}} = Client.get_skill(client, old.uri)
 
-      assert {:ok, "- tests\n- docs\n"} = Client.read_skill_file(client, fresh, checklist)
+      # The cached copy fails the fresh manifest, so the file is fetched from
+      # the server, and that copy replaces the stale one.
+      assert {{:ok, "- tests\n- docs\n"}, 1} =
+               cache_hits(fn -> Client.read_skill_file(client, fresh, checklist) end)
 
-      # The ordinary read still answers from the cache.
-      assert {:ok, %{"contents" => [%{"text" => "- tests\n"}]}} =
-               Client.read_resource(client, checklist, format: :map)
+      assert {{:ok, "- tests\n- docs\n"}, 1} =
+               cache_hits(fn -> Client.read_skill_file(client, fresh, checklist) end)
+
+      # A caller that bypasses the cache gets the failure as it is.
+      assert {:error, {:size_mismatch, ^checklist, 8, 15}} =
+               Client.read_skill_file(client, old, checklist, cache_mode: :bypass)
+    end
+
+    test "a file that was not cacheable is not fetched twice when it fails" do
+      {_server, client} = start(CountingReads)
+      {:ok, %{skill: skill}} = Client.get_skill(client, "skill://good/SKILL.md")
+
+      assert {:error, {:frontmatter_mismatch, ["description"]}} =
+               Client.read_skill_file(client, skill, skill.uri)
+
+      assert CountingReads.reads() == 1
+    end
+
+    test "only a copy that came from the cache is fetched again" do
+      {:ok, server} =
+        Server.start_link(
+          transport: :test,
+          handler: CountingReads,
+          cache_hints: %{"resources/read" => %{ttl_ms: 300_000, cache_scope: :public}}
+        )
+
+      client = connect(server)
+      {:ok, %{skill: skill}} = Client.get_skill(client, "skill://good/SKILL.md")
+      mismatch = {:error, {:frontmatter_mismatch, ["description"]}}
+
+      # A cacheable result straight from the server fails once: there is no
+      # stale copy to suspect.
+      assert Client.read_skill_file(client, skill, skill.uri) == mismatch
+      assert CountingReads.reads() == 1
+
+      # The same result from the cache is checked against the server, which
+      # still sends the same thing.
+      assert Client.read_skill_file(client, skill, skill.uri) == mismatch
+      assert CountingReads.reads() == 2
     end
   end
 

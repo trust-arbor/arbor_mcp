@@ -349,10 +349,20 @@ defmodule Arbor.MCP.Server do
   `{:error, {:uri_conflict, uri}}`. Replace such skills together with
   `add_skills/3`.
 
+  A skill's file and a resource added with `add_resource/3` cannot share a
+  URI: whichever is added second is refused with
+  `{:error, {:uri_conflict, uri}}`.
+
   ## Options
 
     * `:listed` - include the skill in `skills/list` (default `true`). An
       unlisted skill is still served by URI.
+    * `:list_resource` - also list the skill's `SKILL.md` in `resources/list`,
+      with the frontmatter's `name` and `description` (default `false`).
+      Clients without the extension can then find it. Clients are notified
+      when this changes what the resource list shows, including when a later
+      call without the option removes the entry. The entry is removed with
+      the skill, not with `remove_resource/2`.
   """
   @spec add_skill(server(), Arbor.MCP.Skills.Skill.t(), keyword()) :: :ok | {:error, term()}
   def add_skill(server, %Arbor.MCP.Skills.Skill{} = skill, opts \\ []),
@@ -368,13 +378,21 @@ defmodule Arbor.MCP.Server do
   """
   @spec add_skills(server(), [Arbor.MCP.Skills.Skill.t()], keyword()) :: :ok | {:error, term()}
   def add_skills(server, skills, opts \\ []) when is_list(skills) do
-    with {:ok, registry} <- registry(server), do: Registry.put_skills(registry, skills, opts)
+    with {:ok, registry} <- registry(server),
+         {:ok, resources_changed?} <- Registry.put_skills(registry, skills, opts) do
+      if resources_changed?, do: notify_changed(server, :resource)
+      :ok
+    end
   end
 
   @doc "Removes a skill added with `add_skill/3`, by the URI of its `SKILL.md`."
   @spec remove_skill(server(), String.t()) :: :ok | {:error, :not_found | term()}
   def remove_skill(server, uri) when is_binary(uri) do
-    with {:ok, registry} <- registry(server), do: Registry.delete_skill(registry, uri)
+    with {:ok, registry} <- registry(server),
+         {:ok, unlisted?} <- Registry.delete_skill(registry, uri) do
+      if unlisted?, do: notify_changed(server, :resource)
+      :ok
+    end
   end
 
   defp register(server, kind, definition, fun) do

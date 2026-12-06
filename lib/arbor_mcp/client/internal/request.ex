@@ -101,7 +101,8 @@ defmodule Arbor.MCP.Client.Internal.Request do
     validate_option!(opts, :cache_mode, [:use, :refresh, :bypass], ":use, :refresh or :bypass")
     validate_option!(opts, :reset_timeout_on_progress, [true, false], "a boolean")
     # `nil` leaves it unset, as for the forwarding options (see ManualMRTR).
-    validate_option!(opts, :mrtr, [nil, :auto, :manual], ":auto or :manual")
+    # `:refuse` is internal: see handle_input_required/8.
+    validate_option!(opts, :mrtr, [nil, :auto, :manual, :refuse], ":auto or :manual")
 
     unless is_nil(opts[:progress_to]) or is_pid(opts[:progress_to]),
       do: raise(ArgumentError, "progress_to must be a pid")
@@ -144,6 +145,9 @@ defmodule Arbor.MCP.Client.Internal.Request do
     # timeout (see RequestHandler.handle_request/5).
     # A forwarding request bypasses the cache whatever :cache_mode says.
     request_meta = Map.put_new(request_meta, :cache_mode, Keyword.get(opts, :cache_mode, :use))
+    # Internal: has a result served from the response cache say so (see
+    # RequestHandler.handle_request/5).
+    request_meta = Map.put(request_meta, :mark_cache_hit, opts[:mark_cache_hit] == true)
 
     progress_timeout = progress_timeout(client, opts, default_timeout)
     params = if progress_timeout, do: ensure_progress_token(params), else: params
@@ -289,19 +293,33 @@ defmodule Arbor.MCP.Client.Internal.Request do
          round,
          control
        ) do
-    if ManualMRTR.manual?(opts) do
-      manual_round(client, method, result, opts, control)
-    else
-      continue_mrtr(
-        client,
-        method,
-        original_params,
-        result,
-        opts,
-        retry_policy,
-        round,
-        control
-      )
+    cond do
+      # For requests whose results are always complete (the Skills
+      # extension's): an input round is neither run through the client's
+      # handlers nor handed to the caller. Unlike `:manual`, the request
+      # still uses the response cache.
+      Keyword.get(opts, :mrtr) == :refuse ->
+        {:error,
+         Error.protocol_error(
+           ErrorCodes.invalid_request(),
+           "#{method} was answered with input_required, which this request refuses",
+           %{"reason" => "input_required_refused"}
+         )}
+
+      ManualMRTR.manual?(opts) ->
+        manual_round(client, method, result, opts, control)
+
+      true ->
+        continue_mrtr(
+          client,
+          method,
+          original_params,
+          result,
+          opts,
+          retry_policy,
+          round,
+          control
+        )
     end
   end
 
