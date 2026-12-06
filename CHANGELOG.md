@@ -27,7 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Before, an HTTP/2 client got a 500 when the request timeout passed, or no
   answer when Bandit's own idle timeout closed a quiet connection first. A
   client that sends a body more slowly than that needs
-  `body_read_timeout_ms:` raised, or `:infinity` for the old bound.
+  `body_read_timeout_ms:` raised, or `:infinity`, which leaves the time to
+  the request's deadline as the wait.
   Plug.Cowboy ignores the option and behaves as before: Cowboy's idle
   timeout (60 s by default) closes a connection on which nothing arrives,
   without an answer.
