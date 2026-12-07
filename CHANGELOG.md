@@ -53,6 +53,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Security (GHSA-xp3r-fv9v-5jwc):** the deprecated HTTP+SSE client
+  (`transport: :sse`) POSTed to whatever absolute URL the server's `endpoint`
+  event named. A server could so direct the client's JSON-RPC requests,
+  `initialize` included, and its configured headers to another host, such as
+  a service on the client's loopback interface. The advertised URL must now
+  have the scheme, host and port of the configured `:url`; for any other,
+  connecting fails with `:endpoint_origin_mismatch` (inside
+  `:cleanup_failed` when the stream had to be killed), the event stream is
+  closed and nothing is sent. An endpoint given as a path is now appended to
+  the configured origin as it is; before, a path such as `/http://other/`
+  was resolved to the other host. Streamable HTTP (`transport: :http`) was
+  not affected. A `:url` with an IPv6 literal (`http://[::1]:4000`) now works
+  with this transport; an endpoint given as a path, and `post_path:`, could
+  not be resolved against it before.
+  **BREAKING:** a server that advertises its POST endpoint on another origin
+  on purpose (for example an internal host name behind a proxy) is no longer
+  reachable as it was. Set `post_path:`, which sends the POST to that path on
+  the origin of `:url` (not under a path prefix of `:url`) and keeps the
+  advertised query, `sessionId` included.
 - A `:prefer_modern` Streamable HTTP client with `use_sse: true` (the
   default) failed to connect to a server that accepts `server/discover` and
   never answers it (a `202`, say): after 500 ms the probe ended, and
