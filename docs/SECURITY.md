@@ -228,6 +228,14 @@ matching authorization identity, and matching protocol-version header. Failed,
 abandoned, repeated, and concurrent initialization attempts fail closed. The
 deprecated 2024 HTTP+SSE endpoint remains a separate compatibility transport.
 
+The deprecated HTTP+SSE client (`transport: :sse`) treats the POST URL in the
+server's `endpoint` event as untrusted. It must have the scheme, host and port
+of the configured `:url`; otherwise the connection fails with
+`:endpoint_origin_mismatch` and nothing is sent. A server therefore cannot
+direct the client's requests and headers to another host, a loopback service
+included. With `:post_path`, the POST goes to that path on the configured
+origin and only the advertised query is kept.
+
 When `oauth_enabled: true`, configure a canonical HTTPS `:resource`, at least
 one HTTPS `:authorization_servers` issuer, and an `:auth_config` that contains
 the introspection endpoint, resource-server credentials, `:expected_issuer`,
