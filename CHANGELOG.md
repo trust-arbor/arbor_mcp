@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.2] - 2026-12-06
+
+### Changed
+
+- Raise dependency floors past the advisories published in November 2026.
+  Consumers whose locks hold an older version must update it: `plug` 1.20.4
+  (EEF-CVE-2026-120287, multipart `:length` accounting), `cowboy` 2.21.0
+  (EEF-CVE-2026-115701, pipelined HTTP/1.1 buffering) and `cowlib` 2.22.0
+  (EEF-CVE-2026-113431, HTTP/2 header-list size). `cowboy` is a new direct
+  requirement declared only as a floor.
+- `mix hex.audit` runs with no advisory exceptions. Cowlib 2.22.0 cleared
+  EEF-CVE-2026-43966, the last one.
+
 ### Fixed
 
 - **Security (GHSA-xp3r-fv9v-5jwc):** the deprecated HTTP+SSE client

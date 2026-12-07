@@ -586,6 +586,10 @@ downstream consumer (Jido Harness) and is classified in
     they stay for as long as ExMCP requires Cowboy, and
     `dependency_advisory_mitigation_test.exs` keeps locking the assumptions
     behind them.
+  - Update, 2026-12-06: both were fixed after all. Cowlib 2.21.0 cleared
+    `EEF-CVE-2026-43969` and 2.22.0 cleared `EEF-CVE-2026-43966`; ExMCP 1.8.2
+    requires Cowlib `~> 2.22` and carries no audit exceptions. The account
+    above and the consequence below record the position at the time.
   - Consequence: the only way to stop carrying audit exceptions for code
     ExMCP never calls is to stop requiring Cowboy. Bandit depends on
     `thousand_island`, `hpax`, `plug`, `websock`, and `telemetry` only, with
