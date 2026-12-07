@@ -8,9 +8,10 @@ defmodule ExMCP.Transport.HTTP.LegacySSE do
   1. GETs `{base}/sse` (or `:sse_path`) with `Accept: text/event-stream`
   2. Reads the first `endpoint` event (POST URI + `sessionId`)
   3. POSTs JSON-RPC to that advertised URI, which must be on the origin of
-     `:url` (same scheme, host and port). `connect/1` returns
-     `{:error, :endpoint_origin_mismatch}` for any other, because requests
-     and the configured headers would go to a host the caller did not name
+     `:url` (same scheme, host and port). Unless `:post_path` is set,
+     `connect/1` fails with `:endpoint_origin_mismatch` for any other,
+     because requests and the configured headers would go to a host the
+     caller did not name
   4. Receives responses and server requests on the GET SSE stream
 
   ## Options
@@ -493,8 +494,8 @@ defmodule ExMCP.Transport.HTTP.LegacySSE do
   defp origin_key(url) do
     case URI.parse(url) do
       %URI{scheme: scheme, host: host, port: port}
-      when is_binary(scheme) and is_binary(host) and host != "" and is_integer(port) ->
-        {:ok, {String.downcase(scheme, :ascii), String.downcase(host, :ascii), port}}
+      when scheme in ["http", "https"] and is_binary(host) and host != "" and is_integer(port) ->
+        {:ok, {scheme, String.downcase(host, :ascii), port}}
 
       _other ->
         :error

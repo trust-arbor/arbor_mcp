@@ -20,7 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the configured origin as it is; before, a path such as `/http://other/`
   was resolved to the other host. Streamable HTTP (`transport: :http`) was
   not affected. A `:url` with an IPv6 literal (`http://[::1]:4000`) now works
-  with this transport; its endpoint could not be resolved before.
+  with this transport; an endpoint given as a path, and `post_path:`, could
+  not be resolved against it before.
   **BREAKING:** a server that advertises its POST endpoint on another origin
   on purpose (for example an internal host name behind a proxy) is no longer
   reachable as it was. Set `post_path:`, which sends the POST to that path on

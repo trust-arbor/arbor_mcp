@@ -38,7 +38,7 @@ defmodule ExMCP.Transport.LegacySSEEndpointOriginTest do
     bypass
   end
 
-  # A server that fails the test if it receives any request.
+  # Another origin. It tells the test of any POST it receives.
   defp untouched_server do
     bypass = Bypass.open()
     test = self()
@@ -77,7 +77,7 @@ defmodule ExMCP.Transport.LegacySSEEndpointOriginTest do
       release()
     end
 
-    test "on another port is refused, and nothing is sent there" do
+    test "on another port is refused" do
       other = untouched_server()
       server = sse_server(fn _port -> "http://127.0.0.1:#{other.port}/messages?sessionId=s1" end)
 
@@ -168,10 +168,7 @@ defmodule ExMCP.Transport.LegacySSEEndpointOriginTest do
 
     on_exit(fn -> Bypass.pass(bypass) end)
 
-    assert {:error, reason} = connect(bypass)
-
-    assert reason == :endpoint_origin_mismatch or
-             match?({:cleanup_failed, :endpoint_origin_mismatch, _cleanup}, reason)
+    assert {:error, :endpoint_origin_mismatch} = connect(bypass)
 
     assert {:messages, []} = Process.info(self(), :messages)
   end
@@ -245,7 +242,8 @@ defmodule ExMCP.Transport.LegacySSEEndpointOriginTest do
           ] do
         case LegacySSE.endpoint_post_url(data, @url, nil) do
           {:ok, post_url, _session_id} ->
-            assert LegacySSE.same_origin?(post_url, @url), data
+            uri = URI.parse(post_url)
+            assert {uri.scheme, uri.host, uri.port} == {"http", "127.0.0.1", 4000}, data
 
           {:error, reason} ->
             assert reason in [:endpoint_origin_mismatch, :invalid_endpoint_event], data
@@ -304,6 +302,7 @@ defmodule ExMCP.Transport.LegacySSEEndpointOriginTest do
       assert LegacySSE.same_origin?("https://example.com/a", "https://example.com:443")
       assert LegacySSE.same_origin?("http://EXAMPLE.com/a", "http://example.com")
       assert LegacySSE.same_origin?("http://[::1]:4000/a", "http://[::1]:4000")
+      assert LegacySSE.same_origin?("HTTP://example.com/a", "http://example.com")
 
       refute LegacySSE.same_origin?("https://example.com/a", "http://example.com")
       refute LegacySSE.same_origin?("http://example.com:8080/a", "http://example.com")
@@ -317,6 +316,7 @@ defmodule ExMCP.Transport.LegacySSEEndpointOriginTest do
       refute LegacySSE.same_origin?("not-a-url", "not-a-url")
       refute LegacySSE.same_origin?("http:///a", "http:///b")
       refute LegacySSE.same_origin?("/a", "/a")
+      refute LegacySSE.same_origin?("ftp://example.com/a", "ftp://example.com/b")
       # The Kelvin sign is not the letter K.
       refute LegacySSE.same_origin?("http://\u212A.example.com/a", "http://k.example.com")
     end
