@@ -84,6 +84,12 @@ defmodule ExMCP.Internal.OmittedParamsTest do
       end
     end)
 
+    # A legacy client ends its session with a DELETE when it stops.
+    Bypass.stub(bypass, "DELETE", "/mcp", fn conn ->
+      send(test, {:session_deleted, Plug.Conn.get_req_header(conn, "mcp-session-id")})
+      Plug.Conn.resp(conn, 204, "")
+    end)
+
     Bypass.stub(bypass, "GET", "/mcp", fn conn ->
       conn =
         conn
@@ -105,8 +111,6 @@ defmodule ExMCP.Internal.OmittedParamsTest do
         reconnect: false
       )
 
-    # The client is linked to the test process; Bypass shuts down with it.
-
     assert {:ok, _} = Client.list_tools(client)
     assert {:ok, listener} = Client.subscribe_notifications(client, %{"toolsListChanged" => true})
     assert_receive {:stream_open, stream}, 5_000
@@ -119,7 +123,15 @@ defmodule ExMCP.Internal.OmittedParamsTest do
     assert_receive {:ex_mcp_notification, ^listener, "notifications/tools/list_changed", %{}},
                    5_000
 
+    # End the GET stream first, so stopping the client cannot cut off a
+    # request Bypass is still serving.
+    ref = Process.monitor(stream)
     send(stream, :close)
+    assert_receive {:DOWN, ^ref, :process, ^stream, _reason}, 5_000
+    # Then stop the client while the test still owns Bypass. Left to die with
+    # the test process, its session DELETE raced Bypass's exit-time check.
+    :ok = Client.stop(client)
+    assert_receive {:session_deleted, ["s1"]}, 5_000
   end
 
   defp json(conn, id, result) do
