@@ -288,6 +288,22 @@ defmodule Arbor.MCP.Client.EraProbe do
           do: await_response(transport_mod, new_state, deadline),
           else: {:ok, message, new_state}
 
+      # Streamable HTTP reports every 500 ms that it has no stream to read
+      # yet (its receiver then reads again). That is no answer so far, not a
+      # failed transport: a server that accepts the probe and never answers
+      # it ends as a probe timeout, at the deadline, as on any transport.
+      {:error, :waiting_for_session, new_state} ->
+        if Deadline.expired?(deadline),
+          do: {:error, {:probe_timeout, :waiting_for_session}, new_state},
+          else: await_response(transport_mod, new_state, deadline)
+
+      # Without a stream (`use_sse: false`, or a server that refused one)
+      # nothing can deliver an answer the POST itself did not carry, so the
+      # accepted and unanswered probe has already ended as it would at the
+      # deadline.
+      {:error, :not_supported_in_sync_mode, new_state} ->
+        {:error, {:probe_timeout, :not_supported_in_sync_mode}, new_state}
+
       error ->
         error
     end
