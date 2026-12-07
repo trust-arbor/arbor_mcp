@@ -26,26 +26,13 @@ defmodule ExMCP.MixProject do
         plt_local_path: "priv/plts",
         plt_core_path: "priv/plts"
       ],
-      # Cowlib advisory state as of 2026-10-23. EEF-CVE-2026-43971 (cow_link)
-      # is fixed in Cowlib 2.20.0 and EEF-CVE-2026-43969 (cow_cookie) in
-      # Cowlib 2.21.0; both advisories record that, so their exceptions are
-      # gone. EEF-CVE-2026-43966 (cow_http_struct_hd:escape_string/2) has NO
-      # upstream fix: the Cowlib maintainer closed the PRs that validated the
-      # encoders as "won't fix" (ninenines/cowlib #152, #166, #169), on the
-      # position that they expect RFC-valid input and Cowboy/Gun reject CR/LF
-      # at their own layer. The advisory metadata is therefore correct and no
-      # Cowlib release will clear it. The exception stays for as long as
-      # ExMCP requires Cowboy, backed by Plug/Cowboy response-header
-      # validation. That assumption, the Cowlib and Plug.Crypto lock floors,
-      # and the cow_cookie/cow_link non-use are locked by
-      # dependency_advisory_mitigation_test.exs. The exit is to make the HTTP
-      # server dependency optional (Cowboy optional, Bandit supported), which
-      # is a breaking change recorded in the 2.0 roadmap. Keep the
-      # exceptions exact so `mix hex.audit` still fails on every new advisory.
+      # No advisory exceptions. Cowlib 2.22.0 cleared EEF-CVE-2026-43966
+      # (cow_http_struct_hd:escape_string/2), the last one, which had no fix
+      # through 2.21.0. dependency_advisory_mitigation_test.exs locks that and
+      # the requirement and lock floors. Keep this list exact so
+      # `mix hex.audit` fails on every new advisory.
       hex: [
-        ignore_advisories: [
-          "EEF-CVE-2026-43966"
-        ]
+        ignore_advisories: []
       ],
       aliases: aliases()
     ]
@@ -103,11 +90,17 @@ defmodule ExMCP.MixProject do
       {:excoveralls, "~> 0.18", only: :test},
       {:git_hooks, "~> 0.7", only: [:dev], runtime: false},
       {:plug_cowboy, "~> 2.7"},
+      # Not used directly; declared so consumers resolve 2.21.0, which fixes
+      # EEF-CVE-2026-115701 (unbounded buffering of pipelined HTTP/1.1 data).
+      # plug_cowboy's `~> 2.7` still allows 2.18-2.20.
+      {:cowboy, "~> 2.21"},
       # Not used directly; declared so consumers resolve a cowlib that fixes
-      # EEF-CVE-2026-43971 (Link header directive smuggling in cow_link),
-      # which plug_cowboy's own requirements still allow.
-      {:cowlib, "~> 2.20"},
-      {:plug, "~> 1.16"},
+      # EEF-CVE-2026-43971 (Link header directive smuggling in cow_link) and
+      # EEF-CVE-2026-113431 (unbounded decoded HTTP/2 header-list size, fixed
+      # in 2.22.0), which plug_cowboy's own requirements still allow.
+      {:cowlib, "~> 2.22"},
+      # 1.20.4 fixes EEF-CVE-2026-120287 (multipart `:length` accounting).
+      {:plug, "~> 1.16 and >= 1.20.4"},
       {:fuse, "~> 2.4", optional: true},
       # MCP protocol support
       {:ex_json_schema, "~> 0.10"},

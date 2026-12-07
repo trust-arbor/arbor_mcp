@@ -15,7 +15,9 @@ HTTP+SSE client (`transport: :sse`) refuses a POST endpoint on another origin
 than its `:url`, where it used to send its requests and configured headers to
 whatever URL the server's `endpoint` event named. A server that advertises
 another origin on purpose needs `post_path:`, which sends the POST to that
-path on the origin of `:url`. Nothing else changes; see the
+path on the origin of `:url`. The release also raises the `plug`, `cowboy`
+and `cowlib` floors past the advisories published in November 2026, so a
+lock that holds an older version must be updated. See the
 [changelog](../CHANGELOG.md).
 
 After publication, applications can select the new minor series with:

@@ -45,9 +45,31 @@ defmodule ExMCP.Security.DependencyAdvisoryMitigationTest do
     lock = Lock.read()
     assert Version.compare(elem(lock[:cowlib], 2), "2.21.0") in [:eq, :gt]
     assert Version.compare(elem(lock[:plug_crypto], 2), "2.2.1") in [:eq, :gt]
+  end
 
-    # Only the independently justified Cowlib exception remains.
-    assert Project.config()[:hex][:ignore_advisories] == ["EEF-CVE-2026-43966"]
+  test "requirements and locks exclude versions affected by the November 2026 advisories" do
+    deps = Project.config()[:deps]
+    lock = Lock.read()
+
+    # {package, first fixed version, last affected version}
+    for {app, fixed, affected} <- [
+          # EEF-CVE-2026-115701
+          {:cowboy, "2.21.0", "2.20.0"},
+          # EEF-CVE-2026-113431
+          {:cowlib, "2.22.0", "2.21.0"},
+          # EEF-CVE-2026-120287
+          {:plug, "1.20.4", "1.20.3"}
+        ] do
+      requirement = deps |> List.keyfind(app, 0) |> elem(1)
+
+      assert Version.match?(fixed, requirement), "#{app} requirement rejects #{fixed}"
+      refute Version.match?(affected, requirement), "#{app} requirement allows #{affected}"
+      assert Version.compare(elem(lock[app], 2), fixed) in [:eq, :gt]
+    end
+  end
+
+  test "no advisory is excepted" do
+    assert Project.config()[:hex][:ignore_advisories] == []
   end
 
   test "Plug rejects response-header bytes covered by EEF-CVE-2026-43966" do
