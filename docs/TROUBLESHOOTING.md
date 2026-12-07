@@ -1,6 +1,6 @@
 # ArborMCP Troubleshooting Guide
 
-This guide targets ArborMCP `2.0.0-rc.9` and ArborRPC `1.0.0-rc.5`.
+This guide targets ArborMCP `2.0.0-rc.10` and ArborRPC `1.0.0-rc.5`.
 Versioned registry examples apply after the matching release is published.
 Normal installation resolves both from Hex; local source overrides are optional
 development settings.
@@ -9,7 +9,7 @@ development settings.
 
 ### Hex cannot find `arbor_mcp` or `arbor_rpc`
 
-Use the explicit `2.0.0-rc.9` MCP requirement and normal Hex resolution.
+Use the explicit `2.0.0-rc.10` MCP requirement and normal Hex resolution.
 RPC's transitive requirement includes `1.0.0-rc.5`; stable-only constraints do
 not select prereleases. Check registry connectivity, dependency conflicts and
 the application's lockfile. Local path overrides are optional for development.
