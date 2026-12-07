@@ -16,7 +16,7 @@ qualification is recorded separately below.
 - **Newest legacy revision:** `2025-11-25`.
 - **Other retained legacy revisions:** `2025-06-18`, `2025-03-26`, and
   `2024-11-05`.
-- **Current source line:** ArborMCP 2.0, prepared as `2.0.0-rc.9`; see the
+- **Current source line:** ArborMCP 2.0, prepared as `2.0.0-rc.10`; see the
   [changelog](../CHANGELOG.md). Stable ArborMCP 2.0 has not
   been released. `2026-07-28` is available through `:prefer_modern` and
   `:modern_only`; it defaults to `:prefer_modern`. Every legacy revision remains

@@ -6,7 +6,7 @@ tags remain available:
 
 | Package | Replacement candidate | First stable target |
 | --- | --- | --- |
-| ArborMCP (`arbor_mcp`) | `2.0.0-rc.9` | `2.0.0` |
+| ArborMCP (`arbor_mcp`) | `2.0.0-rc.10` | `2.0.0` |
 | ArborRPC (`arbor_rpc`) | `1.0.0-rc.5` | `1.0.0` |
 | ArborACP (`arbor_acp`) | `1.0.0-rc.6` | `1.0.0` |
 | ArborACP adapters (`arbor_acp_adapters`) | `1.0.0-rc.6` | `1.0.0` |
@@ -24,7 +24,7 @@ needed for protocol output encoding and is independent of the Elixir version.
 For an MCP application, replace `ex_mcp` with:
 
 ```elixir
-{:arbor_mcp, "== 2.0.0-rc.9"}
+{:arbor_mcp, "== 2.0.0-rc.10"}
 ```
 
 ACP applications use `{:arbor_acp, "== 1.0.0-rc.6"}`. Add
@@ -144,6 +144,16 @@ manifest. Nothing else changes, and its ArborRPC requirement is unchanged. The
 embedding Host still owns approval and loading a skill into a model's context;
 see the [Skills guide](../MCP_SKILLS.md). Reading `SKILL.md` frontmatter needs
 the new optional dependency `{:yamerl, "~> 0.10"}`.
+
+ArborMCP `2.0.0-rc.10` replaces `2.0.0-rc.9`. It fixes
+GHSA-xp3r-fv9v-5jwc: the deprecated HTTP+SSE client (`transport: :sse`) now
+refuses a POST endpoint on another origin than its `:url`, which is breaking
+for a server that advertises one on purpose (set `post_path:`). A read of a
+request body now has a deadline (`:read_timeout`, 15 s by default under
+Bandit, also breaking), a `:prefer_modern` Streamable HTTP client falls back
+to `initialize` when a server accepts `server/discover` and never answers it,
+and skills can be listed as resources. Its ArborRPC requirement is unchanged.
+See the [changelog](../../CHANGELOG.md) for the details.
 
 ArborACP and adapters `1.0.0-rc.6` track ACP TypeScript SDK 2.12.0 with no
 change to the v1 wire behaviour, and add the optional `fork_session/3` adapter
