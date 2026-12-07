@@ -148,12 +148,13 @@ the new optional dependency `{:yamerl, "~> 0.10"}`.
 ArborMCP `2.0.0-rc.10` replaces `2.0.0-rc.9`. It fixes
 GHSA-xp3r-fv9v-5jwc: the deprecated HTTP+SSE client (`transport: :sse`) now
 refuses a POST endpoint on another origin than its `:url`, which is breaking
-for a server that advertises one on purpose (set `post_path:`). A read of a
-request body now has a deadline (`:read_timeout`, 15 s by default under
-Bandit, also breaking), a `:prefer_modern` Streamable HTTP client falls back
-to `initialize` when a server accepts `server/discover` and never answers it,
-and skills can be listed as resources. Its ArborRPC requirement is unchanged.
-See the [changelog](../../CHANGELOG.md) for the details.
+for a server that advertises one on purpose (set `post_path:`). Under
+Bandit, a read of a request body now waits 15 s for more of it by default
+(`:body_read_timeout_ms`, also breaking), a `:prefer_modern` Streamable HTTP
+client falls back to `initialize` when a server accepts `server/discover` and
+never answers it, and skills can be listed as resources. Its ArborRPC
+requirement is unchanged. See the [changelog](../../CHANGELOG.md) for the
+details.
 
 ArborACP and adapters `1.0.0-rc.6` track ACP TypeScript SDK 2.12.0 with no
 change to the v1 wire behaviour, and add the optional `fork_session/3` adapter
