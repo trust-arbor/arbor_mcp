@@ -729,6 +729,10 @@ defmodule Arbor.MCP.Client.ReliabilityHTTPTest do
           url: "http://127.0.0.1:#{bypass.port}/mcp",
           protocol_mode: protocol_mode,
           reliability: reliability,
+          # Bypass ports are reused, and a preference mode follows what was
+          # observed of an earlier test's server on this port: a modern one
+          # is never downgraded, and a legacy one is remembered for minutes.
+          reset_era_cache: true,
           health_check_interval: nil,
           reconnect: false
         ] ++ opts
