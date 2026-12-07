@@ -10,13 +10,21 @@ The `v1.8.0` tag records an unpublished preparation. Version 1.8.1 includes
 those changes and the remaining backports from tracker #113; the earlier tag
 is preserved.
 
+Version 1.8.2 is a security release for GHSA-xp3r-fv9v-5jwc. The deprecated
+HTTP+SSE client (`transport: :sse`) refuses a POST endpoint on another origin
+than its `:url`, where it used to send its requests and configured headers to
+whatever URL the server's `endpoint` event named. A server that advertises
+another origin on purpose needs `post_path:`, which sends the POST to that
+path on the origin of `:url`. Nothing else changes; see the
+[changelog](../CHANGELOG.md).
+
 After publication, applications can select the new minor series with:
 
 ```elixir
 {:ex_mcp, "~> 1.8"}
 ```
 
-An existing `~> 1.0` requirement also permits 1.8.1. Review and commit the updated
+An existing `~> 1.0` requirement also permits 1.8.2. Review and commit the updated
 lockfile. Elixir 1.17 / OTP 27 remain the minimum. Installation requires no native
 C compiler. The [maintenance policy](MAINTENANCE_POLICY.md) continues to apply;
 no 1.x end-of-support date has been set.
