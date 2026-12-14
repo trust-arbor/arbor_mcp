@@ -44,7 +44,7 @@ defmodule Arbor.MCP.Client.LegacyHTTPVersionHeaderTest do
                  reconnect: false
                )
 
-      assert_receive {:strict_server, "initialize", _requested}, 2_000
+      assert_receive {:strict_server, "initialize", []}, 2_000
       assert_receive {:strict_server, "notifications/initialized", [@negotiated]}, 2_000
       assert {:ok, @negotiated} = Client.negotiated_version(client)
 
@@ -175,7 +175,9 @@ defmodule Arbor.MCP.Client.LegacyHTTPVersionHeaderTest do
     if Process.alive?(client), do: Client.stop(client)
   end
 
-  defp respond(conn, %{"method" => "initialize", "id" => id}, _header) do
+  defp respond(conn, %{"method" => "initialize", "id" => id} = request, []) do
+    assert is_binary(request["params"]["protocolVersion"])
+
     json(conn, 200, %{
       "jsonrpc" => "2.0",
       "id" => id,
