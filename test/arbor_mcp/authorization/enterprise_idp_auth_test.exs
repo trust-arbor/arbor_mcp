@@ -1,6 +1,7 @@
 defmodule Arbor.MCP.Authorization.EnterpriseIdPAuthTest do
   use ExUnit.Case, async: true
 
+  alias Arbor.MCP.AuthExtensionFixture
   alias Arbor.MCP.Authorization.{ClientAssertion, EnterpriseFlow, FullOAuthFlow, JWT}
 
   setup_all do
@@ -228,29 +229,15 @@ defmodule Arbor.MCP.Authorization.EnterpriseIdPAuthTest do
   end
 
   defp fixture(opts \\ []) do
-    parent = self()
-    idp = Bypass.open()
-    as = Bypass.open()
-    idp_origin = "http://localhost:#{idp.port}"
-    as_origin = "http://localhost:#{as.port}"
+    idp_origin = AuthExtensionFixture.token_origin(:idp_request, fn _ -> idp_response(opts) end)
+
+    as_origin =
+      AuthExtensionFixture.token_origin(:as_request, fn _ ->
+        {%{"access_token" => "resource-token", "token_type" => "Bearer"}, 200}
+      end)
+
     as_issuer = "https://resource-as.example"
     resource = "https://resource.example/mcp"
-
-    for {bypass, tag, token} <- [
-          {idp, :idp_request, "id-jag-token"},
-          {as, :as_request, "resource-token"}
-        ] do
-      Bypass.stub(bypass, "POST", "/token", fn conn ->
-        {:ok, body, conn} = Plug.Conn.read_body(conn)
-
-        send(
-          parent,
-          {tag, Plug.Conn.get_req_header(conn, "authorization"), URI.decode_query(body)}
-        )
-
-        respond_with_token(conn, tag, token, opts)
-      end)
-    end
 
     metadata = fn uri, _address, _fetch_opts ->
       data =
@@ -322,24 +309,15 @@ defmodule Arbor.MCP.Authorization.EnterpriseIdPAuthTest do
     }
   end
 
-  defp respond_with_token(conn, tag, token, opts) do
-    if tag == :idp_request and opts[:idp_status] == 401,
-      do: json(conn, %{"error" => "invalid_client"}, 401),
-      else: json(conn, token_response(tag, token))
-  end
-
-  defp token_response(:idp_request, token),
-    do: %{
-      "access_token" => token,
-      "token_type" => "N_A",
-      "issued_token_type" => "urn:ietf:params:oauth:token-type:id-jag"
-    }
-
-  defp token_response(_tag, token), do: %{"access_token" => token, "token_type" => "Bearer"}
-
-  defp json(conn, data, status \\ 200) do
-    conn
-    |> Plug.Conn.put_resp_content_type("application/json")
-    |> Plug.Conn.resp(status, Jason.encode!(data))
+  defp idp_response(opts) do
+    if opts[:idp_status] == 401 do
+      {%{"error" => "invalid_client"}, 401}
+    else
+      {%{
+         "access_token" => "id-jag-token",
+         "token_type" => "N_A",
+         "issued_token_type" => "urn:ietf:params:oauth:token-type:id-jag"
+       }, 200}
+    end
   end
 end

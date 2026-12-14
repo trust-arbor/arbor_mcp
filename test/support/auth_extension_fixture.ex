@@ -2,61 +2,8 @@ defmodule Arbor.MCP.AuthExtensionFixture do
   @moduledoc false
 
   def config(opts \\ []) do
-    idp = Bypass.open()
-    as = Bypass.open()
-    idp_origin = "http://localhost:#{idp.port}"
-    as_origin = "http://localhost:#{as.port}"
-    parent = self()
-
-    for {peer, leg} <- [{idp, :idp}, {as, :as}] do
-      Bypass.stub(peer, "POST", "/token", fn conn ->
-        {:ok, body, conn} = Plug.Conn.read_body(conn)
-        params = URI.decode_query(body)
-        send(parent, {leg, Plug.Conn.get_req_header(conn, "authorization"), params})
-
-        response =
-          cond do
-            leg == :as ->
-              %{"access_token" => "resource-token", "token_type" => "Bearer"}
-
-            params["subject_token_type"] == "urn:ietf:params:oauth:token-type:saml2" ->
-              %{
-                "access_token" => "refresh-from-saml",
-                "token_type" => Keyword.get(opts, :idp_token_type, "N_A"),
-                "issued_token_type" =>
-                  Keyword.get(
-                    opts,
-                    :saml_issued_type,
-                    "urn:ietf:params:oauth:token-type:refresh_token"
-                  )
-              }
-
-            true ->
-              %{
-                "access_token" => "id-jag",
-                "token_type" => Keyword.get(opts, :idp_token_type, "N_A"),
-                "issued_token_type" =>
-                  Keyword.get(opts, :idp_issued_type, "urn:ietf:params:oauth:token-type:id-jag")
-              }
-          end
-
-        response =
-          if leg == :idp and opts[:idp_token_type] == :omitted,
-            do: Map.delete(response, "token_type"),
-            else: response
-
-        response =
-          if leg == :idp and opts[:idp_issued_type] == :omitted,
-            do: Map.delete(response, "issued_token_type"),
-            else: response
-
-        {response, status} = response_options(leg, response, opts)
-
-        conn
-        |> Plug.Conn.put_resp_content_type("application/json")
-        |> Plug.Conn.resp(status, Jason.encode!(response))
-      end)
-    end
+    idp_origin = token_origin(:idp, &token_response(:idp, &1, opts))
+    as_origin = token_origin(:as, &token_response(:as, &1, opts))
 
     metadata = fn uri, _address, _options ->
       {issuer, origin} =
@@ -117,8 +64,87 @@ defmodule Arbor.MCP.AuthExtensionFixture do
     }
   end
 
-  defp response_options(:as, response, opts),
-    do: {Keyword.get(opts, :as_response, response), Keyword.get(opts, :as_status, 200)}
+  # Bind once and read the assigned port from the live listener. Bypass 2.1
+  # closes its probe socket before rebinding, racing other async tests.
+  def token_origin(tag, response) do
+    parent = self()
+    unexpected = :counters.new(1, [])
 
-  defp response_options(_leg, response, _opts), do: {response, 200}
+    # Keep Bypass's unexpected-route check even in tests expecting an error.
+    ExUnit.Callbacks.on_exit(fn ->
+      if :counters.get(unexpected, 1) > 0 do
+        ExUnit.Assertions.flunk("Unexpected request to #{tag} outside POST /token")
+      end
+    end)
+
+    plug = fn
+      %{method: "POST", request_path: "/token"} = conn, _ ->
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        params = URI.decode_query(body)
+        send(parent, {tag, Plug.Conn.get_req_header(conn, "authorization"), params})
+        {data, status} = response.(params)
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(status, Jason.encode!(data))
+
+      conn, _ ->
+        :counters.add(unexpected, 1, 1)
+        Plug.Conn.send_resp(conn, 404, "Unexpected token endpoint request")
+    end
+
+    listener =
+      ExUnit.Callbacks.start_supervised!(
+        {Bandit,
+         plug: plug,
+         ip: {127, 0, 0, 1},
+         port: 0,
+         startup_log: false,
+         thousand_island_options: [num_acceptors: 2]},
+        id: make_ref()
+      )
+
+    {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+    "http://localhost:#{port}"
+  end
+
+  defp token_response(:as, _params, opts) do
+    default = %{"access_token" => "resource-token", "token_type" => "Bearer"}
+    {Keyword.get(opts, :as_response, default), Keyword.get(opts, :as_status, 200)}
+  end
+
+  defp token_response(:idp, params, opts) do
+    response =
+      if params["subject_token_type"] == "urn:ietf:params:oauth:token-type:saml2" do
+        %{
+          "access_token" => "refresh-from-saml",
+          "token_type" => Keyword.get(opts, :idp_token_type, "N_A"),
+          "issued_token_type" =>
+            Keyword.get(
+              opts,
+              :saml_issued_type,
+              "urn:ietf:params:oauth:token-type:refresh_token"
+            )
+        }
+      else
+        %{
+          "access_token" => "id-jag",
+          "token_type" => Keyword.get(opts, :idp_token_type, "N_A"),
+          "issued_token_type" =>
+            Keyword.get(opts, :idp_issued_type, "urn:ietf:params:oauth:token-type:id-jag")
+        }
+      end
+
+    response =
+      if opts[:idp_token_type] == :omitted,
+        do: Map.delete(response, "token_type"),
+        else: response
+
+    response =
+      if opts[:idp_issued_type] == :omitted,
+        do: Map.delete(response, "issued_token_type"),
+        else: response
+
+    {response, 200}
+  end
 end
