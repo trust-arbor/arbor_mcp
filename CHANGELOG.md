@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0-rc.11] — 2026-12-14
+
+### Fixed
+
+- Legacy Streamable HTTP clients now propose a version only in the
+  `initialize` body. The first `MCP-Protocol-Version` header carries the
+  negotiated version on `notifications/initialized`. This fixes connections
+  to strict older servers, including fallback after a failed modern probe
+  ([#229](https://github.com/trust-arbor/arbor_mcp/issues/229)).
+
+### Security
+
+- Require Mint 1.12.0 or newer, HPAX 1.1.1 or newer and Decimal 3.2.1 or
+  newer within their compatible major versions. Refresh the JavaScript
+  dependencies used by the MCP Apps example and interoperability suite.
+
+### Tests
+
+- Isolate cache telemetry by client, bind OAuth and cancellation fixtures
+  directly to OS-assigned ports and synchronize the cancellation monitor.
+
 ## [2.0.0-rc.10] — 2026-12-06
 
 ### Added

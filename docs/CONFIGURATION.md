@@ -12,7 +12,7 @@ Install the published RC through Hex:
 ```elixir
 def deps do
   [
-    {:arbor_mcp, "== 2.0.0-rc.10"}
+    {:arbor_mcp, "== 2.0.0-rc.11"}
   ]
 end
 ```
