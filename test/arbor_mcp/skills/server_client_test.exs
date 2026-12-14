@@ -1125,32 +1125,29 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
       end
     end
 
-    defp cache_hits(fun) do
-      test_pid = self()
-      id = "skills-cache-#{System.unique_integer([:positive])}"
+    # Telemetry handlers run synchronously in the emitting process. Other
+    # async tests can read resources while this handler is attached.
+    defp cache_hits(client, fun) do
+      hits = :counters.new(1, [])
+      id = make_ref()
 
-      :telemetry.attach(
-        id,
-        [:arbor_mcp, :client, :cache, :hit],
-        fn _event, _measurements, metadata, _config ->
-          send(test_pid, {:cache_hit, metadata.method})
-        end,
-        nil
-      )
+      :ok =
+        :telemetry.attach(
+          id,
+          [:arbor_mcp, :client, :cache, :hit],
+          fn _event, _measurements, metadata, _config ->
+            if self() == client and metadata.method == "resources/read" do
+              :counters.add(hits, 1, 1)
+            end
+          end,
+          nil
+        )
 
       try do
         result = fun.()
-        {result, hits(0)}
+        {result, :counters.get(hits, 1)}
       after
         :telemetry.detach(id)
-      end
-    end
-
-    defp hits(count) do
-      receive do
-        {:cache_hit, "resources/read"} -> hits(count + 1)
-      after
-        0 -> count
       end
     end
 
@@ -1168,11 +1165,11 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
       {:ok, %{skill: old}} = Client.get_skill(client, "skill://code-review/SKILL.md")
 
       assert {{:ok, "- tests\n"}, 0} =
-               cache_hits(fn -> Client.read_skill_file(client, old, checklist) end)
+               cache_hits(client, fn -> Client.read_skill_file(client, old, checklist) end)
 
       # The second read is answered from the cache.
       assert {{:ok, "- tests\n"}, 1} =
-               cache_hits(fn -> Client.read_skill_file(client, old, checklist) end)
+               cache_hits(client, fn -> Client.read_skill_file(client, old, checklist) end)
 
       {:ok, changed} =
         Skills.new(%{"SKILL.md" => @review, "references/checklist.md" => "- tests\n- docs\n"})
@@ -1183,10 +1180,10 @@ defmodule Arbor.MCP.Skills.ServerClientTest do
       # The cached copy fails the fresh manifest, so the file is fetched from
       # the server, and that copy replaces the stale one.
       assert {{:ok, "- tests\n- docs\n"}, 1} =
-               cache_hits(fn -> Client.read_skill_file(client, fresh, checklist) end)
+               cache_hits(client, fn -> Client.read_skill_file(client, fresh, checklist) end)
 
       assert {{:ok, "- tests\n- docs\n"}, 1} =
-               cache_hits(fn -> Client.read_skill_file(client, fresh, checklist) end)
+               cache_hits(client, fn -> Client.read_skill_file(client, fresh, checklist) end)
 
       # A caller that bypasses the cache gets the failure as it is.
       assert {:error, {:size_mismatch, ^checklist, 8, 15}} =
