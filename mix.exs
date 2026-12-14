@@ -82,11 +82,9 @@ defmodule Arbor.MCP.MixProject do
     [
       rpc_dep(),
       external_dep(:jason, "~> 1.4"),
-      # Security floor: 1.10.2 fixes EEF-CVE-2026-94194 (HTTP/1 transfer
-      # coding), EEF-CVE-2026-91043 (HTTP/2 header bounds), and
-      # EEF-CVE-2026-92103 (HTTP/2 frame bounds), and includes the earlier
-      # EEF-CVE-2026-82672 chunk-size fix from 1.10.1.
-      external_dep(:mint, "~> 1.10 and >= 1.10.2"),
+      # Keep HTTP clients and transitive HPACK decoding on audited releases.
+      external_dep(:mint, "~> 1.12"),
+      external_dep(:hpax, "~> 1.1 and >= 1.1.1"),
       external_dep(:mint_web_socket, "~> 1.0"),
       external_dep(:castore, "~> 1.0"),
       external_dep(:telemetry, "~> 1.2"),
@@ -123,12 +121,8 @@ defmodule Arbor.MCP.MixProject do
       external_dep(:fuse, "~> 2.4", optional: true),
       # MCP protocol support
       external_dep(:ex_json_schema, "~> 0.10"),
-      # Security floor: 3.1.2 fixes EEF-CVE-2026-97853 (unbounded allocation
-      # in Decimal.round/3 via places). Not used directly; declared so
-      # consumers cannot resolve 3.1.1 through ex_json_schema's `~> 3.0`.
-      # 3.1.2 requires Elixir ~> 1.12 and remains compatible with the OTP
-      # 27.0 / Elixir 1.17.3 CI matrix entry.
-      external_dep(:decimal, "~> 3.1 and >= 3.1.2"),
+      # Constrain ex_json_schema's Decimal dependency (EEF-CVE-2026-137152).
+      external_dep(:decimal, "~> 3.2 and >= 3.2.1"),
       # 0.28 is the first JSV line that allows idna 8.
       external_dep(:jsv, "~> 0.28.1"),
       # Security floor: 8.0.0 fixes EEF-CVE-2026-117678 (punycode labels were

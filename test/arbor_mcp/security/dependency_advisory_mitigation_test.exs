@@ -8,15 +8,15 @@ defmodule Arbor.MCP.Security.DependencyAdvisoryMitigationTest do
   alias Mix.Dep.Lock
   alias Mix.Project
 
-  test "Mint requirement and lock exclude versions affected by September 2026 advisories" do
+  test "Mint requirement and lock exclude versions affected by December 2026 advisories" do
     mint_dep = List.keyfind(Project.config()[:deps], :mint, 0)
     requirement = elem(mint_dep, 1)
 
-    assert Version.match?("1.10.2", requirement)
-    refute Version.match?("1.10.1", requirement)
+    assert Version.match?("1.12.0", requirement)
+    refute Version.match?("1.11.0", requirement)
 
     locked_version = Lock.read()[:mint] |> elem(2)
-    assert Version.compare(locked_version, "1.10.2") in [:eq, :gt]
+    assert Version.compare(locked_version, "1.12.0") in [:eq, :gt]
   end
 
   test "JOSE requirement and lock exclude versions affected by EEF-CVE-2026-65625 through 65629" do
@@ -30,15 +30,15 @@ defmodule Arbor.MCP.Security.DependencyAdvisoryMitigationTest do
     assert Version.compare(locked_version, "1.11.13") in [:eq, :gt]
   end
 
-  test "Decimal requirement and lock exclude versions affected by EEF-CVE-2026-97853" do
+  test "Decimal requirement and lock exclude versions affected by EEF-CVE-2026-137152" do
     decimal_dep = List.keyfind(Project.config()[:deps], :decimal, 0)
     requirement = elem(decimal_dep, 1)
 
-    assert Version.match?("3.1.2", requirement)
-    refute Version.match?("3.1.1", requirement)
+    assert Version.match?("3.2.1", requirement)
+    refute Version.match?("3.2.0", requirement)
 
     locked_version = Lock.read()[:decimal] |> elem(2)
-    assert Version.compare(locked_version, "3.1.2") in [:eq, :gt]
+    assert Version.compare(locked_version, "3.2.1") in [:eq, :gt]
   end
 
   test "Bandit requirement and lock include the October 28 HTTP/2 body memory fix" do
@@ -51,7 +51,7 @@ defmodule Arbor.MCP.Security.DependencyAdvisoryMitigationTest do
     lock = Lock.read()
     assert elem(lock[:bandit], 2) == "1.14.1"
     assert elem(lock[:thousand_island], 2) == "1.6.0"
-    assert Version.compare(elem(lock[:hpax], 2), "1.1.0") in [:eq, :gt]
+    assert Version.compare(elem(lock[:hpax], 2), "1.1.1") in [:eq, :gt]
   end
 
   test "Cowlib and Plug.Crypto locks include the October 2026 advisory fixes" do
