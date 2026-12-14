@@ -268,6 +268,9 @@ defmodule Arbor.MCP.Client.CancelOnCallerExitTest do
       assert_receive {:elicitation_started, fulfilment}, 3_000
       fulfilment_ref = Process.monitor(fulfilment)
 
+      # Let the handler process the monitor signal before another process
+      # kills it. Otherwise the monitor can report :noproc instead of :killed.
+      assert watched_by?(fulfilment, self())
       kill(caller, caller_ref)
 
       assert_receive {:DOWN, ^fulfilment_ref, :process, ^fulfilment, :killed}, 3_000
@@ -594,7 +597,7 @@ defmodule Arbor.MCP.Client.CancelOnCallerExitTest do
   end
 
   defp start_http_client do
-    port = free_port()
+    origin = "https://caller.example"
     ranch_ref = {__MODULE__, System.unique_integer([:positive])}
 
     runtime =
@@ -616,12 +619,14 @@ defmodule Arbor.MCP.Client.CancelOnCallerExitTest do
             active_key_id: "cancel-on-exit",
             keys: %{"cancel-on-exit" => :binary.copy(<<9>>, 32)}
           ],
-          allowed_origins: ["http://127.0.0.1:#{port}"]
+          allowed_origins: [origin]
         ],
         ip: {127, 0, 0, 1},
-        port: port,
+        port: 0,
         ref: ranch_ref
       )
+
+    port = :ranch.get_port(ranch_ref)
 
     on_exit(fn ->
       try do
@@ -635,6 +640,7 @@ defmodule Arbor.MCP.Client.CancelOnCallerExitTest do
       Client.start_link(
         transport: :http,
         url: "http://127.0.0.1:#{port}/mcp",
+        security: %{origin: origin},
         protocol_mode: :modern_only,
         protocol_version: "2026-07-28",
         capabilities: %{"elicitation" => %{"form" => %{}}},
@@ -820,12 +826,5 @@ defmodule Arbor.MCP.Client.CancelOnCallerExitTest do
         :exit, _reason -> :ok
       end
     end
-  end
-
-  defp free_port do
-    {:ok, socket} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}])
-    {:ok, port} = :inet.port(socket)
-    :ok = :gen_tcp.close(socket)
-    port
   end
 end
