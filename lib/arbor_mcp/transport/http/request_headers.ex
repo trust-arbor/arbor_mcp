@@ -44,9 +44,17 @@ defmodule Arbor.MCP.Transport.HTTP.RequestHeaders do
     |> add_tool_parameter_headers(message, state, modern?)
     |> add_origin(state.origin)
     |> add_security_headers(state.security)
+    |> omit_unnegotiated_version(message, modern?)
     |> Headers.delete("accept-encoding")
     |> List.insert_at(0, {"accept-encoding", "identity"})
   end
+
+  # Legacy initialize proposes a version in the body. A strict server may
+  # reject that proposal as a header before it can negotiate a response.
+  defp omit_unnegotiated_version(headers, %{"method" => "initialize"}, false),
+    do: Headers.delete(headers, @protocol_version_header)
+
+  defp omit_unnegotiated_version(headers, _message, _modern?), do: headers
 
   @spec encode_value(String.t() | integer() | boolean()) :: String.t()
   def encode_value(value) do
