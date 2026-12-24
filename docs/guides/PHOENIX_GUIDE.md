@@ -5,7 +5,7 @@ runtime separately from the host endpoint. The runtime initializes its handler
 once and owns scheduled callbacks, bounded output and configured services. The
 Phoenix request process owns its `Plug.Conn` and the host listener.
 
-This source prepares ArborMCP `2.0.0-rc.10`. This guide describes the Runtime mounting
+This source prepares ArborMCP `2.0.0-rc.11`. This guide describes the Runtime mounting
 contract; see the [RC notes](V2_RELEASE_CANDIDATE.md) for current consumer scope
 and open stable-release gates.
 
@@ -23,7 +23,7 @@ mounting an MCP server route as described below.
 
 ```elixir
 # mix.exs, alongside your existing Phoenix dependencies
-{:arbor_mcp, "== 2.0.0-rc.10"}
+{:arbor_mcp, "== 2.0.0-rc.11"}
 ```
 
 Resolve normally from Hex. Local path dependencies and `ARBOR_RPC_PATH` are
@@ -33,7 +33,7 @@ HTTP use does not require that native subprocess helper.
 
 Use your host application's HTTP adapter. A mounted plug does not require an
 ArborMCP-owned Cowboy or Bandit listener. The consumer qualification fixture pins
-Phoenix 1.8.15, whose package declares Elixir `~> 1.15`; that includes ArborMCP's
+Phoenix 1.8.19, whose package declares Elixir `~> 1.15`; that includes ArborMCP's
 Elixir 1.17 minimum. Your application's own Phoenix, adapter and dependency
 requirements still apply. This is a qualified consumer version, not a promise
 that every Phoenix release works with every ArborMCP toolchain.

@@ -6,10 +6,10 @@ tags remain available:
 
 | Package | Replacement candidate | First stable target |
 | --- | --- | --- |
-| ArborMCP (`arbor_mcp`) | `2.0.0-rc.10` | `2.0.0` |
+| ArborMCP (`arbor_mcp`) | `2.0.0-rc.11` | `2.0.0` |
 | ArborRPC (`arbor_rpc`) | `1.0.0-rc.5` | `1.0.0` |
-| ArborACP (`arbor_acp`) | `1.0.0-rc.6` | `1.0.0` |
-| ArborACP adapters (`arbor_acp_adapters`) | `1.0.0-rc.6` | `1.0.0` |
+| ArborACP (`arbor_acp`) | `1.0.0-rc.8` | `1.0.0` |
+| ArborACP adapters (`arbor_acp_adapters`) | `1.0.0-rc.8` | `1.0.0` |
 
 The versions below are prepared for coordinated publication and verification
 through ordinary Hex installation and assembled-release probes. Start with the
@@ -24,11 +24,11 @@ needed for protocol output encoding and is independent of the Elixir version.
 For an MCP application, replace `ex_mcp` with:
 
 ```elixir
-{:arbor_mcp, "== 2.0.0-rc.10"}
+{:arbor_mcp, "== 2.0.0-rc.11"}
 ```
 
-ACP applications use `{:arbor_acp, "== 1.0.0-rc.6"}`. Add
-`{:arbor_acp_adapters, "== 1.0.0-rc.6"}` when using the bundled vendor adapters.
+ACP applications use `{:arbor_acp, "== 1.0.0-rc.8"}`. Add
+`{:arbor_acp_adapters, "== 1.0.0-rc.8"}` when using the bundled vendor adapters.
 `arbor_rpc` is transitive; declare it directly if your code calls `Arbor.RPC.*`.
 Exact versions make a downstream RC report reproducible. Commit the resulting
 lockfile, and use normal Hex resolution without the local package path overrides.
@@ -163,6 +163,19 @@ A managed Claude session is answered once Claude Code has confirmed the start,
 and no longer starts when Claude Code skipped an invalid settings file. See the
 owning package changelogs for the adapter fixes and reviewed vendor versions.
 
+ArborMCP `2.0.0-rc.11` lets strict legacy Streamable HTTP servers negotiate
+a version even when the client proposes a newer one. The client sends
+`MCP-Protocol-Version` starting with `notifications/initialized`. The minimum
+versions are now Mint 1.12.0, HPAX 1.1.1, Decimal 3.2.1 and Plug 1.21.0.
+Applications with older locks should run `mix deps.update mint hpax decimal plug`.
+Hosts using Plug's JSON or multipart parsers should review the new 1 MB
+default for in-memory data and the separate multipart `:file_length` limit.
+
+ArborACP and adapters `1.0.0-rc.8` track ACP TypeScript SDK 2.16.0. Cancelled
+prompts return the `cancelled` stop reason. The Claude adapter correlates
+turns with the originating prompt. Pi handles extension-only turns and
+reports provider failures. Upgrade core before the adapters.
+
 Earlier credential-free CLI lifecycle checks do not qualify live model turns.
 No completed continuous 48-hour final-candidate soak is claimed.
 
@@ -175,7 +188,7 @@ The stable 48-hour qualification remains open.
 ## Upgrading from 2.0.0-rc.7
 
 - Dependency floors rose. Update a lock that holds an older `plug` (now
-  `>= 1.20.4`), `idna` (`>= 8.0.0`) or JSV (`>= 0.28.1`); hosts that select
+  `>= 1.21.0`), `idna` (`>= 8.0.0`) or JSV (`>= 0.28.1`); hosts that select
   Cowboy need `cowboy` `>= 2.21.0` and `cowlib` `>= 2.22.0`. `mix deps.update`
   for the named packages is enough; the Bandit requirement is unchanged.
 - Automatic OAuth code authorization returns `:pkce_s256_not_supported` unless
