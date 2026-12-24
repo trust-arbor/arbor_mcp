@@ -115,9 +115,9 @@ defmodule Arbor.MCP.MixProject do
       # Match Cowboy's supported Ranch families without constraining host-owned
       # listeners to the separately qualified owned Ranch 1.8.1 constructor ABI.
       external_dep(:ranch, ">= 1.8.1 and < 3.0.0", optional: true),
-      # 1.20.4 fixes EEF-CVE-2026-120287 (Plug.Parsers.MULTIPART did not
-      # charge part and header framing against `:length`).
-      external_dep(:plug, "~> 1.16 and >= 1.20.4"),
+      # Plug 1.21.0 includes the query and multipart limits and isolates
+      # upload directories by owner (EEF-CVE-2026-130409, -135639, -155471).
+      external_dep(:plug, "~> 1.21"),
       external_dep(:fuse, "~> 2.4", optional: true),
       # MCP protocol support
       external_dep(:ex_json_schema, "~> 0.10"),

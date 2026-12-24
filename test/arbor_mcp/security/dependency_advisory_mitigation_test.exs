@@ -60,7 +60,7 @@ defmodule Arbor.MCP.Security.DependencyAdvisoryMitigationTest do
     assert Version.compare(elem(lock[:plug_crypto], 2), "2.2.1") in [:eq, :gt]
   end
 
-  test "requirements and locks exclude versions affected by the November 2026 advisories" do
+  test "requirements and locks exclude versions affected by the November and December 2026 advisories" do
     deps = Project.config()[:deps]
     lock = Lock.read()
 
@@ -70,8 +70,8 @@ defmodule Arbor.MCP.Security.DependencyAdvisoryMitigationTest do
           {:cowboy, "2.21.0", "2.20.0"},
           # EEF-CVE-2026-113431
           {:cowlib, "2.22.0", "2.21.0"},
-          # EEF-CVE-2026-120287
-          {:plug, "1.20.4", "1.20.3"},
+          # EEF-CVE-2026-130409, -135639 and -155471
+          {:plug, "1.21.0", "1.20.6"},
           # EEF-CVE-2026-117678
           {:idna, "8.0.0", "7.1.0"}
         ] do
