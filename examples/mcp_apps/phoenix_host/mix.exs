@@ -9,8 +9,8 @@ defmodule McpAppsHost.MixProject do
       test_ignore_filters: [~r"^test/browser_driver\.exs$"],
       deps: [
         {:arbor_mcp, path: "../../.."},
-        {:phoenix, "== 1.8.15"},
-        {:phoenix_live_view, "== 1.2.13"},
+        {:phoenix, "== 1.8.19"},
+        {:phoenix_live_view, "== 1.2.18"},
         {:bandit, "== 1.14.1"},
         {:jason, "~> 1.4"}
       ]

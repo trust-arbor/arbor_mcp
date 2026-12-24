@@ -166,10 +166,12 @@ owning package changelogs for the adapter fixes and reviewed vendor versions.
 ArborMCP `2.0.0-rc.11` lets strict legacy Streamable HTTP servers negotiate
 a version even when the client proposes a newer one. The client sends
 `MCP-Protocol-Version` starting with `notifications/initialized`. The minimum
-versions are now Mint 1.12.0, HPAX 1.1.1 and Decimal 3.2.1. Applications with
-older locks should run `mix deps.update mint hpax decimal`.
+versions are now Mint 1.12.0, HPAX 1.1.1, Decimal 3.2.1 and Plug 1.21.0.
+Applications with older locks should run `mix deps.update mint hpax decimal plug`.
+Hosts using Plug's JSON or multipart parsers should review the new 1 MB
+default for in-memory data and the separate multipart `:file_length` limit.
 
-ArborACP and adapters `1.0.0-rc.8` track ACP TypeScript SDK 2.15.0. Cancelled
+ArborACP and adapters `1.0.0-rc.8` track ACP TypeScript SDK 2.16.0. Cancelled
 prompts return the `cancelled` stop reason. The Claude adapter correlates
 turns with the originating prompt. Pi handles extension-only turns and
 reports provider failures. Upgrade core before the adapters.
@@ -186,7 +188,7 @@ The stable 48-hour qualification remains open.
 ## Upgrading from 2.0.0-rc.7
 
 - Dependency floors rose. Update a lock that holds an older `plug` (now
-  `>= 1.20.4`), `idna` (`>= 8.0.0`) or JSV (`>= 0.28.1`); hosts that select
+  `>= 1.21.0`), `idna` (`>= 8.0.0`) or JSV (`>= 0.28.1`); hosts that select
   Cowboy need `cowboy` `>= 2.21.0` and `cowlib` `>= 2.22.0`. `mix deps.update`
   for the named packages is enough; the Bandit requirement is unchanged.
 - Automatic OAuth code authorization returns `:pkce_s256_not_supported` unless

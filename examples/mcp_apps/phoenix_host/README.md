@@ -11,7 +11,7 @@ LLM account or API key to configure. Node is used to build the browser assets.
 Requirements: the repository's supported Elixir/OTP toolchain, Node.js 24+ and npm.
 A C17 compiler builds the optional shared RPC subprocess helper; this HTTP
 example does not use that helper. The example pins Phoenix
-1.8.15, LiveView 1.2.13 and Bandit 1.14.1 in its own Mix project/lockfile. These
+1.8.19, LiveView 1.2.18 and Bandit 1.14.1 in its own Mix project/lockfile. These
 are example dependencies; they are not added to the ArborMCP library package.
 
 First build the View from the **repository root**:

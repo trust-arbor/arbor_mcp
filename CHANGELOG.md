@@ -19,12 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Require Plug 1.21.0 or newer within 1.x for the query and multipart limits
+  and upload directory isolation. Update the example host to Phoenix 1.8.19
+  and LiveView 1.2.18.
 - Require Mint 1.12.0 or newer, HPAX 1.1.1 or newer and Decimal 3.2.1 or
   newer within their compatible major versions. Refresh the JavaScript
   dependencies used by the MCP Apps example and interoperability suite.
 
 ### Tests
 
+- Accept the `draft` protocol label in the upstream conformance 0.2.0 inventory.
 - Isolate cache telemetry by client, bind OAuth and cancellation fixtures
   directly to OS-assigned ports and synchronize the cancellation monitor.
 

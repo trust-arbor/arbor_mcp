@@ -56,7 +56,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         repository: trust-arbor/arbor_acp
-        ref: 6f9388a32b5d79e6c98992e501d43ff5b06ba694
+        ref: 3030d55ec149ec4d9c4f045f67dc224a667ad7ba
         path: .arbor-v2/acp
         persist-credentials: false
     - name: Check out shared RPC at its release commit

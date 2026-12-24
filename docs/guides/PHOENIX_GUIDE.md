@@ -33,7 +33,7 @@ HTTP use does not require that native subprocess helper.
 
 Use your host application's HTTP adapter. A mounted plug does not require an
 ArborMCP-owned Cowboy or Bandit listener. The consumer qualification fixture pins
-Phoenix 1.8.15, whose package declares Elixir `~> 1.15`; that includes ArborMCP's
+Phoenix 1.8.19, whose package declares Elixir `~> 1.15`; that includes ArborMCP's
 Elixir 1.17 minimum. Your application's own Phoenix, adapter and dependency
 requirements still apply. This is a qualified consumer version, not a promise
 that every Phoenix release works with every ArborMCP toolchain.
