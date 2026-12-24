@@ -47,6 +47,20 @@ class ToolingTest(unittest.TestCase):
             with self.subTest(broken=broken), self.assertRaises(CHECK.ToolingError):
                 CHECK.scenarios(broken)
 
+    def test_draft_is_preserved_alongside_dated_versions(self):
+        listing = "\n".join(f"{h}\n  - scenario [2025-11-25,2026-07-28,draft]" for h in CHECK.HEADINGS)
+        self.inventory = CHECK.scenarios(listing)
+        changes = self.compare()["scenario_changes"]
+        self.assertEqual(len(changes), 3)
+        for change in changes:
+            self.assertEqual(change["after"], ["2025-11-25", "2026-07-28", "draft"])
+
+    def test_unrecognized_empty_and_repeated_versions_are_rejected(self):
+        for versions in ["2026-07-28,other", "draft,", "draft,draft", "2026-07", "2026-07-28,,draft"]:
+            listing = "\n".join(f"{h}\n  - scenario [{versions}]" for h in CHECK.HEADINGS)
+            with self.subTest(versions=versions), self.assertRaises(CHECK.ToolingError):
+                CHECK.scenarios(listing)
+
     def test_empty_registry_response_is_an_error(self):
         self.releases["@modelcontextprotocol/client"]["versions"] = []
         with self.assertRaises(CHECK.ToolingError):
