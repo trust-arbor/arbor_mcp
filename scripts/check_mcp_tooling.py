@@ -88,10 +88,15 @@ def scenarios(text):
                 raise ToolingError("Duplicate scenario inventory section")
             groups[current] = {}
             continue
-        match = re.fullmatch(r"  - ([A-Za-z0-9_./-]+) \[([0-9,-]+)\]", line)
+        match = re.fullmatch(r"  - ([A-Za-z0-9_./-]+) \[([^\]]+)\]", line)
         if not current or not match or match[1] in groups[current]:
             raise ToolingError("Unknown or duplicate upstream scenario inventory entry")
-        groups[current][match[1]] = match[2].split(",")
+        # Conformance 0.2.0 lists draft alongside the dated protocol versions.
+        versions = match[2].split(",")
+        if len(set(versions)) != len(versions) or any(
+                not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}|draft", v) for v in versions):
+            raise ToolingError(f"Invalid protocol versions for scenario {match[1]}")
+        groups[current][match[1]] = versions
     if set(groups) != set(HEADINGS.values()) or any(not entries for entries in groups.values()):
         raise ToolingError("Incomplete upstream scenario inventory")
     return groups
